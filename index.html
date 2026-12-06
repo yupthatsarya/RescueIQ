@@ -1,17 +1,3563 @@
-<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RescueIQ | Dispatch</title><style>
-*{box-sizing:border-box}body{margin:0;background:#0a1220;color:#edf4fa;font:15px system-ui}header,main{max-width:1440px;margin:auto;padding:20px 4vw}header{display:flex;justify-content:space-between;border-bottom:1px solid #334255;align-items:center}strong{font-size:25px}em{color:#57dac4;font-style:normal}h1{font-size:38px;margin:18px 0}h2{font-size:18px}section,article{background:#132135;border:1px solid #304158;border-radius:12px;padding:18px;margin:12px 0}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:16px}button,select,input{background:#20334b;color:white;padding:9px 12px;border:1px solid #43566d;border-radius:6px;margin:3px;max-width:100%}button{cursor:pointer}button:hover{border-color:#66e6d2}button.primary{background:#60d9c5;color:#081e25;font-weight:bold}svg{width:100%;background:#101e2a;border-radius:8px}small,p{color:#afc1d2}label{display:inline-block}line{cursor:pointer}li{margin:8px 0}@media(max-width:820px){.layout{display:block}}
-</style><header><strong>Rescue<em>IQ</em></strong><span>● Local simulation</span></header><main><h1>Command centre</h1><div id="metrics"></div><section><button onclick="act('demo')">Load demo</button><button class="primary" onclick="dispatch()">Dispatch next</button><button onclick="act('tick')">+1 minute</button><button id="play" onclick="toggle()">Play</button><button onclick="act('reset')">Reset</button><p id="msg" role="status"></p></section><div class="layout"><div><article><h2>City operations map</h2><small>Select a road to change its condition. Teal lines show assigned routes.</small><svg id="map" viewBox="0 0 600 366"></svg><select id="road"></select><select id="mode"><option value="1">Open</option><option value="3">Congested ×3</option><option value="0">Closed</option></select><button onclick="act('road',{road:+road.value,mode:+mode.value})">Apply</button><button onclick="act('undo')">Undo</button></article><article><h2>Incident register</h2><input id="search" placeholder="Search incidents" oninput="render()"><ul id="calls"></ul></article></div><div><article><h2>Log an emergency</h2><select id="kind"></select><select id="severity"></select><select id="node"></select><input id="desc" placeholder="Optional description"><button class="primary" onclick="act('add',{node:+node.value,kind:+kind.value,severity:+severity.value,description:desc.value})">Create call</button></article><article><h2>Dispatch policy</h2><select id="policy"><option>Severity first</option><option>FIFO</option></select><select id="allocation"><option>Fastest arrival</option><option>Shortest distance</option></select><p id="heap"></p></article><article><h2>Fleet status</h2><div id="fleet"></div></article></div></div><article><h2>Policy comparison</h2><p>Replay five medical calls with two ambulances under four policies. All calls arrive at minute zero.</p><button id="compare">Run comparison</button><pre id="results"></pre></article><article><h2>Activity</h2><div id="log"></div></article></main><script>
-const types=['Medical','Fire','Police'],levels=['Low','Medium','High','Critical'];let s,timer,busy=false;
-function options(el,arr,start=0){el.innerHTML=arr.map((v,i)=>'<option value="'+(i+start)+'">'+v+'</option>').join('')}
-options(kind,types);options(severity,levels,1);options(node,Array.from({length:24},(_,i)=>'Junction '+i));
-function toggle(){if(timer){clearInterval(timer);timer=null}else timer=setInterval(()=>{if(!busy)act('tick')},1000);play.textContent=timer?'Pause':'Play'}
-async function act(action,extra={}){if(busy)return;busy=true;try{let res=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...extra})}),data=await res.json();if(!res.ok)throw Error(data.error);s=data;render()}catch(e){msg.textContent=e.message}finally{busy=false}}
-function dispatch(){act('dispatch',{fifo:!!policy.selectedIndex,distance:!!allocation.selectedIndex})}
-const x=n=>48+(n%6)*100,y=n=>45+Math.floor(n/6)*90;
-function render(){msg.textContent=s.message;let vs=s.vehicles;metrics.textContent=s.clock+' simulated minutes   ·   '+s.calls.filter(c=>c.status==='Waiting').length+' waiting   ·   '+vs.filter(v=>v.status==='Available').length+' units available';
-if(!road.options.length)options(road,s.roads.map(r=>'Road '+r.a+' – '+r.b));
-map.innerHTML=s.roads.map((r,i)=>'<line onclick="road.value='+i+'" x1="'+x(r.a)+'" y1="'+y(r.a)+'" x2="'+x(r.b)+'" y2="'+y(r.b)+'" stroke="'+['#eb6274','#465c70','','#e4b04e'][r.mode]+'" stroke-width="8"/>').join('')+vs.filter(v=>v.path.length>1).map(v=>'<polyline pointer-events="none" points="'+v.path.map(n=>x(n)+','+y(n)).join(' ')+'" fill="none" stroke="#5edac5" stroke-width="3"/>').join('')+Array.from({length:24},(_,n)=>'<circle cx="'+x(n)+'" cy="'+y(n)+'" r="15" fill="'+(s.calls.some(c=>c.node===n&&c.status!=='Resolved')?'#aa435b':'#274253')+'"/><text text-anchor="middle" x="'+x(n)+'" y="'+(y(n)+5)+'" fill="white">'+n+'</text><text text-anchor="middle" x="'+x(n)+'" y="'+(y(n)+29)+'" fill="#68dcc8">'+vs.filter(v=>v.node===n).map(v=>'U'+(v.id+1)).join(' ')+'</text>').join('');
-heap.textContent='Priority heap (array order) · '+(s.heap.map(id=>'#'+id).join(' → ')||'empty');fleet.innerText=vs.map(v=>'U'+(v.id+1)+' · '+types[v.kind]+' · J'+v.node+' · '+v.status).join('\n');calls.replaceChildren();for(let c of [...s.calls].reverse()){let label='#'+c.id+' · '+types[c.kind]+' · '+levels[c.severity-1]+' · J'+c.node+' · '+c.status+' '+c.description;if(!label.toLowerCase().includes(search.value.toLowerCase()))continue;let li=document.createElement('li');li.textContent=label;if(c.status==='On scene'){let b=document.createElement('button');b.textContent='Resolve';b.onclick=()=>act('resolve',{id:c.id});li.append(b)}calls.append(li)}log.textContent=s.history.slice(-10).reverse().join('  /  ')}
-compare.onclick=async()=>{compare.disabled=true;results.textContent='Running scenarios…';try{let r=await fetch('/compare');if(!r.ok)throw Error('Comparison failed');results.innerText=(await r.json()).map(v=>v.policy+' / '+v.allocation+' · critical wait '+v.critical_wait+' min · mean arrival '+v.mean_response+' min').join('\n')}catch(e){results.textContent=e.message}finally{compare.disabled=false}};
-fetch('/api').then(r=>r.json()).then(data=>{s=data;render()})
-</script></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RescueIQ — Emergency Dispatch &amp; Operations</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('rescueiq-theme');
+        document.documentElement.setAttribute('data-theme', saved === 'day' ? 'day' : 'night');
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'night');
+      }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root,
+    [data-theme="night"] {
+      color-scheme: dark;
+      --bg-canvas: #101318;
+      --bg-surface: #191E25;
+      --bg-surface-2: #1F252E;
+      --bg-surface-hover: #252C37;
+      --bg-inset: #13171D;
+      --border: #303740;
+      --border-strong: #414B57;
+      --border-row: rgba(48, 55, 64, 0.65);
+      --text-primary: #EDF2F7;
+      --text-secondary: #9AA5B4;
+      --text-muted: #6C7786;
+      --accent: #52C6B0;
+      --accent-text: #52C6B0;
+      --accent-hover: #61D0BB;
+      --accent-fg: #0B1517;
+      --accent-dim: rgba(82, 198, 176, 0.14);
+      --accent-border: rgba(82, 198, 176, 0.45);
+      --accent-border-soft: rgba(82, 198, 176, 0.30);
+      --critical: #E16A6A;
+      --critical-dim: rgba(225, 106, 106, 0.14);
+      --critical-border: rgba(225, 106, 106, 0.35);
+      --critical-border-soft: rgba(225, 106, 106, 0.30);
+      --warning: #E6B064;
+      --warning-text: #E6B064;
+      --warning-dim: rgba(230, 176, 100, 0.14);
+      --warning-border: rgba(230, 176, 100, 0.35);
+      --warning-border-soft: rgba(230, 176, 100, 0.30);
+      --police: #648ED1;
+      --police-dim: rgba(100, 142, 209, 0.14);
+      --police-border: rgba(100, 142, 209, 0.35);
+      --police-border-soft: rgba(100, 142, 209, 0.30);
+      --success: #52C6B0;
+      --onscene-fg: #7EE0CD;
+      --status-err-text: #F4B3B3;
+      --status-err-border: rgba(225, 106, 106, 0.55);
+      --ticket-hover: #171C24;
+      --ticket-selected: #162024;
+      --row-selected: rgba(82, 198, 176, 0.08);
+      --overlay-bg: rgba(25, 30, 37, 0.92);
+      --shadow-popover: 0 8px 20px rgba(0, 0, 0, 0.45);
+      --chart-grid: #252C36;
+      --chart-axis: #303740;
+      --tree-edge: #303740;
+      --tree-root-fill: #182826;
+      --tree-node-fill: #191E25;
+      --sev-low: #6C7786;
+
+      /* Map cartography tokens (Night Mode) */
+      --map-bg: #101318;
+      --map-water-fill: #111922;
+      --map-water-stroke: #1B2836;
+      --map-block-fill: #141920;
+      --map-block-stroke: #1E242D;
+      --map-park-fill: #131E1B;
+      --map-park-stroke: #1F312B;
+      --map-park-hatch: #1E312A;
+      --map-park-path: #233830;
+      --map-park-tree-fill: #182822;
+      --map-park-tree-stroke: #233B32;
+      --map-building-fill: #171D26;
+      --map-building-stroke: #232A35;
+      --map-perim-fill: #13181F;
+      --map-perim-stroke: #1B212A;
+      --map-label-district: #2A323E;
+      --map-label-park: #2D483F;
+      --map-station-bg: #161C24;
+      --map-road-casing: #0B0E12;
+      --map-road-open: #262E39;
+      --map-road-center: #35404E;
+      --map-road-cong-fill: #4C391D;
+      --map-road-closed-fill: #321B20;
+      --map-road-closed-badge: #2B1519;
+      --map-weight-bg: #141920;
+      --map-weight-stroke: #2C3440;
+      --map-weight-text: #8A95A5;
+      --map-weight-cong-bg: #3A2B16;
+      --map-legend-open: #3A4554;
+      --map-junc-fill: #1B212B;
+      --map-junc-active-fill: #231B20;
+      --map-junc-stroke: #3C4654;
+      --map-junc-text: #EDF2F7;
+      --map-beacon-bg: #14181F;
+      --map-veh-tag-bg: #101318;
+      --map-veh-tag-text: #EDF2F7;
+      --veh-med-body: #1F2630;
+      --veh-med-cab: #2A3942;
+      --veh-fire-body: #281C20;
+      --veh-fire-cab: #46282E;
+      --veh-fire-rung: #EDF2F7;
+      --veh-pol-body: #1A2230;
+      --veh-pol-cab: #283854;
+      --veh-pol-bar2: #EDF2F7;
+
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --radius-sm: 4px;
+      --radius-md: 6px;
+      --radius-lg: 8px;
+    }
+
+    [data-theme="day"] {
+      color-scheme: light;
+      --bg-canvas: #F3F5F7;
+      --bg-surface: #FFFFFF;
+      --bg-surface-2: #E9EDF2;
+      --bg-surface-hover: #DFE5EC;
+      --bg-inset: #F7F9FB;
+      --border: #DCE1E7;
+      --border-strong: #C2CBD6;
+      --border-row: #E7ECF1;
+      --text-primary: #17232E;
+      --text-secondary: #536170;
+      --text-muted: #637180;
+      --accent: #168878;
+      --accent-text: #127567;
+      --accent-hover: #137668;
+      --accent-fg: #FFFFFF;
+      --accent-dim: rgba(22, 136, 120, 0.10);
+      --accent-border: rgba(22, 136, 120, 0.42);
+      --accent-border-soft: rgba(22, 136, 120, 0.30);
+      --critical: #C84B4B;
+      --critical-dim: rgba(200, 75, 75, 0.10);
+      --critical-border: rgba(200, 75, 75, 0.38);
+      --critical-border-soft: rgba(200, 75, 75, 0.28);
+      --warning: #C58A28;
+      --warning-text: #94620D;
+      --warning-dim: rgba(197, 138, 40, 0.12);
+      --warning-border: rgba(197, 138, 40, 0.38);
+      --warning-border-soft: rgba(197, 138, 40, 0.30);
+      --police: #3973B7;
+      --police-dim: rgba(57, 115, 183, 0.10);
+      --police-border: rgba(57, 115, 183, 0.35);
+      --police-border-soft: rgba(57, 115, 183, 0.28);
+      --success: #27865B;
+      --onscene-fg: #127567;
+      --status-err-text: #9E2E2E;
+      --status-err-border: rgba(200, 75, 75, 0.45);
+      --ticket-hover: #EFF3F7;
+      --ticket-selected: #E6F3F0;
+      --row-selected: rgba(22, 136, 120, 0.08);
+      --overlay-bg: rgba(255, 255, 255, 0.94);
+      --shadow-popover: 0 6px 18px rgba(23, 35, 46, 0.12);
+      --chart-grid: #E4E9EF;
+      --chart-axis: #C6CFD9;
+      --tree-edge: #C9D2DC;
+      --tree-root-fill: #E4F4F1;
+      --tree-node-fill: #FFFFFF;
+      --sev-low: #637180;
+
+      /* Map cartography tokens (Day Mode) */
+      --map-bg: #EAEEF2;
+      --map-water-fill: #D6E4F0;
+      --map-water-stroke: #BDD0E2;
+      --map-block-fill: #E2E7ED;
+      --map-block-stroke: #D5DCE4;
+      --map-park-fill: #DBE8DF;
+      --map-park-stroke: #C2D7C8;
+      --map-park-hatch: #C3D8C9;
+      --map-park-path: #B3CCB9;
+      --map-park-tree-fill: #C7DEC9;
+      --map-park-tree-stroke: #ABC8B3;
+      --map-building-fill: #D5DCE4;
+      --map-building-stroke: #C5CED8;
+      --map-perim-fill: #E2E7ED;
+      --map-perim-stroke: #D5DCE4;
+      --map-label-district: #92A0AE;
+      --map-label-park: #668870;
+      --map-station-bg: #FFFFFF;
+      --map-road-casing: #BAC3CE;
+      --map-road-open: #FFFFFF;
+      --map-road-center: #D7DFE8;
+      --map-road-cong-fill: #F5E6CA;
+      --map-road-closed-fill: #F5D9D9;
+      --map-road-closed-badge: #FDF2F2;
+      --map-weight-bg: #FFFFFF;
+      --map-weight-stroke: #C8D1DC;
+      --map-weight-text: #4B5866;
+      --map-weight-cong-bg: #FFF5E2;
+      --map-legend-open: #9AA6B4;
+      --map-junc-fill: #FFFFFF;
+      --map-junc-active-fill: #FDF2F2;
+      --map-junc-stroke: #8A97A6;
+      --map-junc-text: #17232E;
+      --map-beacon-bg: #FFFFFF;
+      --map-veh-tag-bg: #FFFFFF;
+      --map-veh-tag-text: #17232E;
+      --veh-med-body: #FFFFFF;
+      --veh-med-cab: #D9EFEA;
+      --veh-fire-body: #FFF4F4;
+      --veh-fire-cab: #F4D2D2;
+      --veh-fire-rung: #8C2D2D;
+      --veh-pol-body: #F4F8FF;
+      --veh-pol-cab: #D5E4F7;
+      --veh-pol-bar2: #17232E;
+    }
+
+    html.theme-anim body,
+    html.theme-anim .topbar,
+    html.theme-anim .ops-bar,
+    html.theme-anim .status-line,
+    html.theme-anim .panel,
+    html.theme-anim .stat-card,
+    html.theme-anim .ticket,
+    html.theme-anim .dsa-subpanel,
+    html.theme-anim .explain-item,
+    html.theme-anim .timeline-row,
+    html.theme-anim .map-toolbar,
+    html.theme-anim .map-bottom-bar,
+    html.theme-anim .map-viewport,
+    html.theme-anim button,
+    html.theme-anim select,
+    html.theme-anim input {
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    button, input, select {
+      font-family: inherit;
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      background: var(--bg-surface-hover);
+    }
+
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+
+    button.btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    button.btn-active {
+      background: var(--accent-dim);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    button.btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-secondary);
+    }
+
+    button.btn-ghost:hover:not(:disabled) {
+      background: var(--bg-surface-2);
+      border-color: var(--border);
+      color: var(--text-primary);
+    }
+
+    button.btn-sm {
+      height: 25px;
+      padding: 0 8px;
+      font-size: 11.5px;
+    }
+
+    select, input[type="text"], input[type="search"] {
+      height: 30px;
+      padding: 0 9px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      color: var(--text-primary);
+      min-width: 0;
+    }
+
+    select:hover, input[type="text"]:hover, input[type="search"]:hover {
+      border-color: var(--border-strong);
+    }
+
+    input::placeholder {
+      color: var(--text-muted);
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* App Shell */
+    .app-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 48px;
+      padding: 0 16px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      text-decoration: none;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+    }
+
+    .brand-name {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .brand-name span {
+      color: var(--accent);
+    }
+
+    .nav-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 48px;
+    }
+
+    .nav-tab {
+      position: relative;
+      height: 48px;
+      padding: 0 11px;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      gap: 6px;
+    }
+
+    .nav-tab:hover:not(:disabled) {
+      background: transparent;
+      color: var(--text-primary);
+    }
+
+    .nav-tab.active {
+      color: var(--text-primary);
+    }
+
+    .nav-tab.active::after {
+      content: '';
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      bottom: 0;
+      height: 2px;
+      background: var(--accent);
+      border-radius: 2px 2px 0 0;
+    }
+
+    .nav-badge {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 999px;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .nav-badge.urgent {
+      background: var(--critical-dim);
+      border-color: var(--critical-border);
+      color: var(--critical);
+    }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .theme-toggle {
+      height: 26px;
+      padding: 0 8px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      gap: 5px;
+    }
+
+    .theme-toggle:hover:not(:disabled) {
+      background: var(--bg-surface-2);
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .clock-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      height: 26px;
+      padding: 0 9px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+
+    .live-dot.playing {
+      animation: pulse-dot 1.2s ease-in-out infinite;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    /* Views */
+    .view {
+      display: none;
+      flex: 1;
+      padding: 12px 16px 16px;
+      max-width: 1680px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .view.active {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Operations Command Strip */
+    .ops-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 8px 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+    }
+
+    .kpi-strip {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .kpi-item {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-weight: 500;
+    }
+
+    .kpi-val {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .kpi-val.warn { color: var(--warning-text); }
+    .kpi-val.crit { color: var(--critical); }
+    .kpi-val.accent { color: var(--accent-text); }
+
+    .kpi-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+    }
+
+    .sim-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .status-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 12px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      color: var(--text-secondary);
+      min-height: 30px;
+    }
+
+    .status-line.error {
+      border-color: var(--status-err-border);
+      background: var(--critical-dim);
+      color: var(--status-err-text);
+    }
+
+    .status-msg-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    #msg {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Operations Workspace Split */
+    .ops-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 392px;
+      gap: 12px;
+      flex: 1;
+      min-height: 600px;
+    }
+
+    .panel {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .panel-header {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .panel-title {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .panel-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* Map Panel */
+    .map-panel {
+      position: relative;
+      overflow: hidden;
+      min-height: 540px;
+    }
+
+    .map-panel:fullscreen {
+      background: var(--bg-canvas);
+      border: none;
+      border-radius: 0;
+    }
+
+    .map-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 12px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .map-layers {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .layer-toggle {
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      border-radius: var(--radius-sm);
+    }
+
+    .layer-toggle.on {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+      background: var(--bg-surface-2);
+    }
+
+    .layer-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .layer-toggle.on .layer-dot {
+      background: var(--accent);
+    }
+
+    .map-viewport {
+      position: relative;
+      flex: 1;
+      background: var(--map-bg);
+      overflow: hidden;
+      min-height: 440px;
+      cursor: grab;
+      user-select: none;
+    }
+
+    .map-viewport.panning {
+      cursor: grabbing;
+    }
+
+    .map-svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .map-zoom-controls {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      z-index: 10;
+    }
+
+    .map-icon-btn {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      border-radius: var(--radius-md);
+    }
+
+    .map-icon-btn:hover:not(:disabled) {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .map-legend {
+      position: absolute;
+      left: 10px;
+      bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 5px 9px;
+      background: var(--overlay-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 11px;
+      color: var(--text-secondary);
+      pointer-events: none;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .legend-swatch {
+      width: 10px;
+      height: 3px;
+      border-radius: 2px;
+    }
+
+    .map-tooltip {
+      position: absolute;
+      z-index: 20;
+      pointer-events: none;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 6px 9px;
+      font-size: 11.5px;
+      color: var(--text-primary);
+      max-width: 240px;
+      box-shadow: var(--shadow-popover);
+      opacity: 0;
+      transition: opacity 80ms ease;
+    }
+
+    .map-tooltip.visible {
+      opacity: 1;
+    }
+
+    .tt-title {
+      font-weight: 600;
+      margin-bottom: 2px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tt-meta {
+      color: var(--text-secondary);
+      font-size: 11px;
+    }
+
+    .map-selection-pill {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 10;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 8px 4px 10px;
+      background: var(--overlay-bg);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      font-size: 11.5px;
+      color: var(--text-primary);
+      max-width: calc(100% - 70px);
+    }
+
+    .map-selection-pill.visible {
+      display: inline-flex;
+    }
+
+    .map-bottom-bar {
+      padding: 8px 12px;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .road-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Right Operations Sidebar */
+    .ops-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+    }
+
+    .form-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .form-grid-3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
+    }
+
+    .form-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .form-row-inline {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .field label {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .heap-inline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 11.5px;
+    }
+
+    /* Incident Queue */
+    .queue-panel {
+      flex: 1;
+      min-height: 260px;
+      max-height: 540px;
+    }
+
+    .queue-controls {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .filter-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .filter-pill {
+      height: 22px;
+      padding: 0 7px;
+      font-size: 11px;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-muted);
+    }
+
+    .filter-pill:hover:not(:disabled) {
+      color: var(--text-primary);
+      background: var(--bg-surface-2);
+    }
+
+    .filter-pill.active {
+      background: var(--bg-surface-2);
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .ticket-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .ticket {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 8px 10px 8px 12px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      transition: border-color 120ms ease, background-color 120ms ease;
+    }
+
+    .ticket:hover {
+      border-color: var(--border-strong);
+      background: var(--ticket-hover);
+    }
+
+    .ticket.selected {
+      border-color: var(--accent);
+      background: var(--ticket-selected);
+    }
+
+    .ticket::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 3px;
+      border-radius: var(--radius-md) 0 0 var(--radius-md);
+      background: var(--text-muted);
+    }
+
+    .ticket.sev-4::before { background: var(--critical); }
+    .ticket.sev-3::before { background: var(--warning); }
+    .ticket.sev-2::before { background: var(--police); }
+    .ticket.sev-1::before { background: var(--text-muted); }
+
+    .ticket.resolved {
+      opacity: 0.65;
+    }
+
+    .ticket-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .ticket-id-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .ticket-id {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .ticket-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      flex-wrap: wrap;
+    }
+
+    .ticket-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 19px;
+      padding: 0 6px;
+      border-radius: var(--radius-sm);
+      font-size: 10.5px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--bg-surface-2);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .badge-med {
+      color: var(--accent-text);
+      background: var(--accent-dim);
+      border-color: var(--accent-border-soft);
+    }
+
+    .badge-fire {
+      color: var(--critical);
+      background: var(--critical-dim);
+      border-color: var(--critical-border-soft);
+    }
+
+    .badge-pol {
+      color: var(--police);
+      background: var(--police-dim);
+      border-color: var(--police-border-soft);
+    }
+
+    .badge-sev-4 {
+      color: var(--critical);
+      background: var(--critical-dim);
+      border-color: var(--critical-border);
+    }
+
+    .badge-sev-3 {
+      color: var(--warning-text);
+      background: var(--warning-dim);
+      border-color: var(--warning-border);
+    }
+
+    .badge-sev-2 {
+      color: var(--police);
+      background: var(--police-dim);
+      border-color: var(--police-border);
+    }
+
+    .badge-sev-1 {
+      color: var(--text-secondary);
+    }
+
+    .badge-status-Waiting { color: var(--warning-text); border-color: var(--warning-border-soft); }
+    .badge-status-Dispatched { color: var(--accent-text); border-color: var(--accent-border-soft); }
+    .badge-status-Onscene { color: var(--onscene-fg); background: var(--accent-dim); border-color: var(--accent-border); }
+    .badge-status-Resolved { color: var(--text-muted); }
+    .badge-status-Available { color: var(--accent-text); border-color: var(--accent-border-soft); }
+    .badge-status-Returning { color: var(--police); border-color: var(--police-border-soft); }
+
+    /* Empty states */
+    .empty-state {
+      padding: 24px 16px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    /* Tables (Fleet, Analytics, Activity) */
+    .summary-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+    }
+
+    .stat-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .stat-card-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-weight: 500;
+    }
+
+    .stat-card-value {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .stat-card-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    th {
+      padding: 9px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-surface);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border-row);
+      font-size: 12.5px;
+      color: var(--text-primary);
+      vertical-align: middle;
+    }
+
+    tr.clickable-row {
+      cursor: pointer;
+      transition: background-color 100ms ease;
+    }
+
+    tr.clickable-row:hover td {
+      background: var(--bg-surface-2);
+    }
+
+    tr.selected-row td {
+      background: var(--row-selected);
+    }
+
+    .unit-cell {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    /* Analytics */
+    .analytics-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.9fr);
+      gap: 12px;
+    }
+
+    .chart-box {
+      padding: 14px;
+    }
+
+    .explain-list {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .explain-item {
+      padding: 9px 11px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    .explain-item h4 {
+      margin: 0 0 3px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .explain-item p {
+      margin: 0;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    .dsa-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 12px;
+      padding: 12px;
+    }
+
+    .dsa-subpanel {
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .heap-array-tape {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .heap-slot {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .heap-slot.root {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    /* Activity */
+    .activity-grid {
+      display: grid;
+      grid-template-columns: 380px minmax(0, 1fr);
+      gap: 12px;
+    }
+
+    .timeline {
+      max-height: 580px;
+      overflow-y: auto;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .timeline-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 9px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 12px;
+    }
+
+    /* SVG Map operational animations (restrained) */
+    @keyframes incident-pulse {
+      0% { r: 17; opacity: 0.7; }
+      100% { r: 30; opacity: 0; }
+    }
+
+    .pulse-ring {
+      animation: incident-pulse 2.2s cubic-bezier(0.2, 0.8, 0.3, 1) infinite;
+      pointer-events: none;
+    }
+
+    @keyframes route-flow {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .route-animated {
+      stroke-dasharray: 8 4;
+      animation: route-flow 1.4s linear infinite;
+    }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: var(--border-strong);
+    }
+
+    /* Responsive breakpoints */
+    @media (max-width: 1140px) {
+      .ops-grid {
+        grid-template-columns: 1fr;
+      }
+      .queue-panel {
+        max-height: 380px;
+      }
+      .analytics-grid,
+      .dsa-grid,
+      .activity-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .topbar {
+        height: auto;
+        padding: 8px 12px;
+        flex-wrap: wrap;
+      }
+      .nav-tabs {
+        height: 36px;
+        order: 3;
+        width: 100%;
+        border-top: 1px solid var(--border);
+        padding-top: 4px;
+        overflow-x: auto;
+      }
+      .nav-tab {
+        height: 32px;
+      }
+      .form-grid-3 {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand" aria-label="RescueIQ">
+          <div class="brand-mark">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="12 2 19 21 12 17 5 21 12 2"></polygon>
+            </svg>
+          </div>
+          <span class="brand-name">Rescue<span>IQ</span></span>
+        </div>
+
+        <nav class="nav-tabs" aria-label="Primary views">
+          <button class="nav-tab active" data-view="operations" type="button">
+            <span data-icon="map"></span>
+            Operations
+            <span class="nav-badge" id="tab-badge-ops">0</span>
+          </button>
+          <button class="nav-tab" data-view="fleet" type="button">
+            <span data-icon="truck"></span>
+            Fleet
+            <span class="nav-badge" id="tab-badge-fleet">9</span>
+          </button>
+          <button class="nav-tab" data-view="analytics" type="button">
+            <span data-icon="chart"></span>
+            Analytics
+          </button>
+          <button class="nav-tab" data-view="activity" type="button">
+            <span data-icon="list"></span>
+            Activity
+            <span class="nav-badge" id="tab-badge-activity">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button type="button" id="theme-toggle" class="theme-toggle" onclick="toggleTheme()" aria-label="Switch to Day Mode" title="Switch to Day Mode">
+          <span id="theme-icon"></span>
+          <span id="theme-label">Day</span>
+        </button>
+        <div class="clock-pill" title="Simulated elapsed minutes">
+          <span class="live-dot" id="live-dot"></span>
+          <span>SIM</span>
+          <strong class="mono" id="hdr-clock">T+0m</strong>
+        </div>
+      </div>
+    </header>
+
+    <!-- VIEW 1: OPERATIONS -->
+    <main id="view-operations" class="view active">
+      <!-- KPI + Simulation Playback Bar -->
+      <section class="ops-bar" aria-label="Simulation telemetry and playback controls">
+        <div class="kpi-strip">
+          <div class="kpi-item">
+            <span class="kpi-label">Clock</span>
+            <span class="kpi-val" id="kpi-clock">0 min</span>
+          </div>
+          <div class="kpi-sep" aria-hidden="true"></div>
+          <div class="kpi-item">
+            <span class="kpi-label">Waiting</span>
+            <span class="kpi-val" id="kpi-waiting">0</span>
+          </div>
+          <div class="kpi-sep" aria-hidden="true"></div>
+          <div class="kpi-item">
+            <span class="kpi-label">Active</span>
+            <span class="kpi-val" id="kpi-active">0</span>
+          </div>
+          <div class="kpi-sep" aria-hidden="true"></div>
+          <div class="kpi-item">
+            <span class="kpi-label">Units Ready</span>
+            <span class="kpi-val accent" id="kpi-units">9/9</span>
+          </div>
+          <div class="kpi-sep" aria-hidden="true"></div>
+          <div class="kpi-item">
+            <span class="kpi-label">Resolved</span>
+            <span class="kpi-val" id="kpi-resolved">0</span>
+          </div>
+        </div>
+
+        <div class="sim-controls">
+          <button type="button" id="btn-demo" onclick="act('demo')">
+            <span data-icon="sparkles"></span>Load demo
+          </button>
+          <button type="button" id="btn-dispatch-top" class="btn-primary" onclick="dispatch()">
+            <span data-icon="send"></span>Dispatch next
+          </button>
+          <button type="button" id="btn-tick" onclick="act('tick')">
+            <span data-icon="step"></span>+1 min
+          </button>
+          <button type="button" id="play" onclick="toggle()">
+            <span data-icon="play"></span><span id="play-label">Play</span>
+          </button>
+          <button type="button" id="btn-reset" onclick="act('reset')">
+            <span data-icon="rotate"></span>Reset
+          </button>
+        </div>
+      </section>
+
+      <!-- Operational Status Line -->
+      <div class="status-line" id="status-bar" role="status" aria-live="polite">
+        <div class="status-msg-wrap">
+          <span data-icon="radio"></span>
+          <span id="msg">Connecting to dispatch engine...</span>
+        </div>
+        <span class="mono" style="font-size: 11px; color: var(--text-muted);" id="engine-meta">C-Engine · Dijkstra + Max-Heap</span>
+      </div>
+
+      <!-- Main Operations Workspace -->
+      <div class="ops-grid">
+        <!-- Interactive City Operations Map -->
+        <section class="panel map-panel" id="map-panel" aria-label="City operations map">
+          <div class="map-toolbar">
+            <div class="panel-title">
+              <span data-icon="compass"></span>
+              <span>Metro Grid Operations Map</span>
+              <span class="panel-sub mono">24 junctions · 38 roads</span>
+            </div>
+            <div class="map-layers">
+              <button type="button" class="layer-toggle on" data-layer="footprints" onclick="toggleLayer('footprints', this)">
+                <span class="layer-dot"></span>City blocks
+              </button>
+              <button type="button" class="layer-toggle on" data-layer="stations" onclick="toggleLayer('stations', this)">
+                <span class="layer-dot"></span>Stations
+              </button>
+              <button type="button" class="layer-toggle on" data-layer="routes" onclick="toggleLayer('routes', this)">
+                <span class="layer-dot"></span>Routes
+              </button>
+              <button type="button" class="layer-toggle on" data-layer="roadMeta" onclick="toggleLayer('roadMeta', this)">
+                <span class="layer-dot"></span>Weights
+              </button>
+            </div>
+          </div>
+
+          <div class="map-viewport" id="map-viewport">
+            <div class="map-selection-pill" id="map-selection-pill">
+              <span id="map-selection-text"></span>
+              <button type="button" class="btn-ghost btn-sm" onclick="clearSelection()" title="Clear selection">Clear</button>
+            </div>
+
+            <div class="map-zoom-controls">
+              <button type="button" class="map-icon-btn" onclick="zoomMap(1.2)" title="Zoom in" aria-label="Zoom in">
+                <span data-icon="plus"></span>
+              </button>
+              <button type="button" class="map-icon-btn" onclick="zoomMap(1/1.2)" title="Zoom out" aria-label="Zoom out">
+                <span data-icon="minus"></span>
+              </button>
+              <button type="button" class="map-icon-btn" onclick="resetMapView()" title="Reset view" aria-label="Reset map view">
+                <span data-icon="maximize2"></span>
+              </button>
+              <button type="button" class="map-icon-btn" onclick="toggleFullscreen()" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+                <span data-icon="expand"></span>
+              </button>
+            </div>
+
+            <svg id="map" class="map-svg" viewBox="0 0 920 580" role="img" aria-label="City road network, stations, vehicles and emergency incidents">
+              <defs>
+                <pattern id="park-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <line x1="0" y1="0" x2="0" y2="8" stroke="var(--map-park-hatch)" stroke-width="1" opacity="0.45"/>
+                </pattern>
+                <marker id="route-arrow-med" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+                  <path d="M0,1 L7,4 L0,7 Z" fill="var(--accent)"/>
+                </marker>
+                <marker id="route-arrow-fire" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+                  <path d="M0,1 L7,4 L0,7 Z" fill="var(--critical)"/>
+                </marker>
+                <marker id="route-arrow-pol" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+                  <path d="M0,1 L7,4 L0,7 Z" fill="var(--police)"/>
+                </marker>
+              </defs>
+              <g id="map-camera">
+                <g id="layer-base"></g>
+                <g id="layer-stations"></g>
+                <g id="layer-roads"></g>
+                <g id="layer-routes"></g>
+                <g id="layer-junctions"></g>
+                <g id="layer-incidents"></g>
+                <g id="layer-vehicles"></g>
+              </g>
+            </svg>
+
+            <div class="map-legend" aria-hidden="true">
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--map-legend-open);"></span>Open</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--warning);"></span>Congested &times;3</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--critical);"></span>Closed</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--accent);"></span>Medical</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--critical);"></span>Fire</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:var(--police);"></span>Police</span>
+            </div>
+
+            <div class="map-tooltip" id="map-tooltip" role="tooltip"></div>
+          </div>
+
+          <div class="map-bottom-bar">
+            <div class="road-controls">
+              <span class="panel-sub" style="font-weight:500;">Road control:</span>
+              <select id="road" aria-label="Select road" onchange="onRoadSelectChange()"></select>
+              <select id="mode" aria-label="Select road condition">
+                <option value="1">Open (1&times;)</option>
+                <option value="3">Congested (&times;3)</option>
+                <option value="0">Closed</option>
+              </select>
+              <button type="button" onclick="applyRoad()">Apply</button>
+              <button type="button" id="btn-undo" onclick="act('undo')">Undo</button>
+            </div>
+            <span class="panel-sub" id="map-hint">Click any road to edit or junction to pre-fill dispatch.</span>
+          </div>
+        </section>
+
+        <!-- Right Sidebar: Policy, Create Emergency, Incident Queue -->
+        <aside class="ops-sidebar">
+          <!-- Dispatch Policy Controls -->
+          <section class="panel" aria-label="Dispatch policy controls">
+            <div class="panel-header">
+              <div class="panel-title">
+                <span data-icon="sliders"></span>
+                <span>Dispatch Policy</span>
+              </div>
+              <button type="button" class="btn-ghost btn-sm" onclick="switchView('analytics')">Compare &rarr;</button>
+            </div>
+            <div class="form-body">
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="policy">Queue Priority</label>
+                  <select id="policy" onchange="render()">
+                    <option value="0">Severity first</option>
+                    <option value="1">FIFO (Arrival)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="allocation">Route Objective</label>
+                  <select id="allocation" onchange="render()">
+                    <option value="0">Fastest arrival</option>
+                    <option value="1">Shortest distance</option>
+                  </select>
+                </div>
+              </div>
+              <div class="heap-inline">
+                <span id="heap" class="mono" style="color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Heap: empty</span>
+                <button type="button" class="btn-primary btn-sm" onclick="dispatch()">Dispatch next</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Emergency Creation Controls -->
+          <section class="panel" aria-label="Create emergency call">
+            <div class="panel-header">
+              <div class="panel-title">
+                <span data-icon="alert"></span>
+                <span>Log Emergency</span>
+              </div>
+              <span class="panel-sub mono" id="create-node-preview">J0</span>
+            </div>
+            <div class="form-body">
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="kind">Service</label>
+                  <select id="kind"></select>
+                </div>
+                <div class="field">
+                  <label for="severity">Severity</label>
+                  <select id="severity"></select>
+                </div>
+                <div class="field">
+                  <label for="node">Junction</label>
+                  <select id="node" onchange="syncNodePreview()"></select>
+                </div>
+              </div>
+              <div class="form-row-inline">
+                <input type="text" id="desc" maxlength="200" placeholder="Incident notes (optional)" style="flex:1;" onkeydown="if(event.key==='Enter')createCall()">
+                <button type="button" class="btn-primary" onclick="createCall()">Create call</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Incident Queue -->
+          <section class="panel queue-panel" aria-label="Incident queue">
+            <div class="panel-header">
+              <div class="panel-title">
+                <span data-icon="inbox"></span>
+                <span>Incident Queue</span>
+              </div>
+              <span class="panel-sub mono" id="queue-count">0 calls</span>
+            </div>
+            <div class="queue-controls">
+              <input type="search" id="search" placeholder="Search #id, service, J#, notes..." oninput="renderCalls()">
+              <div class="filter-pills" role="group" aria-label="Filter incidents by status">
+                <button type="button" class="filter-pill active" data-inc-filter="all" onclick="setIncidentFilter('all', this)">All</button>
+                <button type="button" class="filter-pill" data-inc-filter="active" onclick="setIncidentFilter('active', this)">Active</button>
+                <button type="button" class="filter-pill" data-inc-filter="Waiting" onclick="setIncidentFilter('Waiting', this)">Waiting</button>
+                <button type="button" class="filter-pill" data-inc-filter="On scene" onclick="setIncidentFilter('On scene', this)">On scene</button>
+                <button type="button" class="filter-pill" data-inc-filter="Resolved" onclick="setIncidentFilter('Resolved', this)">Resolved</button>
+              </div>
+            </div>
+            <div class="ticket-list" id="calls"></div>
+          </section>
+        </aside>
+      </div>
+    </main>
+
+    <!-- VIEW 2: FLEET -->
+    <section id="view-fleet" class="view" aria-label="Fleet management view">
+      <div class="summary-cards" id="fleet-summary"></div>
+
+      <div class="panel">
+        <div class="panel-header" style="flex-wrap:wrap;">
+          <div class="panel-title">
+            <span data-icon="truck"></span>
+            <span>Emergency Response Fleet</span>
+            <span class="panel-sub">Click any unit row to highlight its position and route on the Operations map.</span>
+          </div>
+          <div class="filter-pills">
+            <select id="fleet-filter-kind" aria-label="Filter fleet by service" onchange="renderFleet()">
+              <option value="all">All services</option>
+              <option value="0">Medical (Ambulance)</option>
+              <option value="1">Fire (Engine)</option>
+              <option value="2">Police (Patrol)</option>
+            </select>
+            <select id="fleet-filter-status" aria-label="Filter fleet by status" onchange="renderFleet()">
+              <option value="all">All statuses</option>
+              <option value="Available">Available</option>
+              <option value="Dispatched">Dispatched</option>
+              <option value="On scene">On scene</option>
+              <option value="Returning">Returning</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Unit</th>
+                <th>Status</th>
+                <th>Home Base</th>
+                <th>Current Location</th>
+                <th>Destination</th>
+                <th>Planned Route</th>
+                <th>ETA</th>
+                <th>Map</th>
+              </tr>
+            </thead>
+            <tbody id="fleet-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: ANALYTICS -->
+    <section id="view-analytics" class="view" aria-label="Policy analytics and DSA inspection">
+      <div class="panel">
+        <div class="panel-header" style="flex-wrap:wrap;">
+          <div class="panel-title">
+            <span data-icon="chart"></span>
+            <span>Dispatch Policy Benchmark</span>
+            <span class="panel-sub">Replays 5 medical calls at T+0 min across 2 ambulances in core/dispatch.c</span>
+          </div>
+          <button type="button" class="btn-primary" id="compare">
+            <span data-icon="play"></span>Run comparison
+          </button>
+        </div>
+
+        <div id="analytics-kpis" class="summary-cards" style="padding:12px 14px 0;"></div>
+
+        <div class="analytics-grid" style="padding:12px 14px 14px;">
+          <div class="dsa-subpanel">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:12.5px;">Critical Wait vs. Mean Arrival (Simulated Minutes)</strong>
+              <span class="panel-sub mono" id="compare-status">Not run yet</span>
+            </div>
+            <div id="compare-chart" class="chart-box" style="padding:6px 0 0;">
+              <div class="empty-state">
+                Run the comparison to execute <span class="mono">/compare</span> against <span class="mono">dispatch.exe</span> across all four policy combinations. No metrics are pre-populated or fabricated.
+              </div>
+            </div>
+            <div class="table-wrap" id="compare-table-wrap" style="display:none;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Queue Policy</th>
+                    <th>Route Allocation</th>
+                    <th>Critical Wait</th>
+                    <th>Mean Arrival</th>
+                  </tr>
+                </thead>
+                <tbody id="compare-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="explain-list" style="padding:0;">
+            <div class="explain-item">
+              <h4>Scenario Parameters (app.py /compare)</h4>
+              <p>Five medical calls arrive simultaneously at minute 0: <span class="mono">J7 (Sev 1)</span>, <span class="mono">J13 (Sev 2)</span>, <span class="mono">J10 (Sev 4)</span>, <span class="mono">J15 (Sev 3)</span>, and <span class="mono">J5 (Sev 4)</span>. Two ambulances (<span class="mono">U1 @ J0</span>, <span class="mono">U4 @ J11</span>) serve the queue and resolve on arrival.</p>
+            </div>
+            <div class="explain-item">
+              <h4>Severity First vs. FIFO</h4>
+              <p><strong>Severity first</strong> orders the C binary max-heap by <span class="mono">severity</span> descending, then arrival index. <strong>FIFO</strong> zeroes severity in <span class="mono">dispatch.c</span> so calls are served strictly in arrival order.</p>
+            </div>
+            <div class="explain-item">
+              <h4>Fastest Arrival vs. Shortest Distance</h4>
+              <p><strong>Fastest arrival</strong> runs Dijkstra minimizing <span class="mono">time &times; mode</span> (accounting for congestion). <strong>Shortest distance</strong> minimizes road length <span class="mono">km</span> regardless of speed.</p>
+            </div>
+            <div class="explain-item">
+              <h4>Performance Indicators</h4>
+              <p><strong>Critical wait</strong> measures mean minutes elapsed before Severity 4 calls receive a unit assignment. <strong>Mean arrival</strong> measures average time until units arrive on scene across all 5 calls.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Optional DSA Visualization Panel -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span data-icon="cpu"></span>
+            <span>DSA State Inspector (Live Priority Heap &amp; Dijkstra Routes)</span>
+          </div>
+          <button type="button" class="btn-sm" id="btn-toggle-dsa" onclick="toggleDsaPanel()">Hide DSA panel</button>
+        </div>
+        <div id="dsa-body" class="dsa-grid">
+          <div class="dsa-subpanel">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:12px;">C Binary Max-Heap (Waiting Calls)</strong>
+              <span class="panel-sub mono" id="dsa-heap-summary">size = 0</span>
+            </div>
+            <div id="dsa-heap-tree" style="min-height:170px; display:flex; align-items:center; justify-content:center;"></div>
+            <div>
+              <div class="panel-sub" style="margin-bottom:5px;">1-indexed heap array (<span class="mono">heap[1..size]</span> from <span class="mono">dispatch.exe</span>):</div>
+              <div class="heap-array-tape" id="dsa-heap-array"></div>
+            </div>
+          </div>
+
+          <div class="dsa-subpanel">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:12px;">Active Shortest-Path Routes &amp; Graph State</strong>
+              <span class="panel-sub mono" id="dsa-graph-summary">38 edges</span>
+            </div>
+            <div id="dsa-routes-list" style="display:flex; flex-direction:column; gap:7px;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: ACTIVITY -->
+    <section id="view-activity" class="view" aria-label="Simulation activity log">
+      <div class="activity-grid">
+        <div class="panel">
+          <div class="panel-header" style="flex-wrap:wrap;">
+            <div class="panel-title">
+              <span data-icon="list"></span>
+              <span>Event Timeline</span>
+            </div>
+            <select id="activity-filter" aria-label="Filter event history" onchange="renderActivity()">
+              <option value="all">All events</option>
+              <option value="dispatch">dispatch</option>
+              <option value="add">add</option>
+              <option value="tick">tick</option>
+              <option value="resolve">resolve</option>
+              <option value="road">road</option>
+              <option value="undo">undo</option>
+              <option value="demo">demo</option>
+              <option value="reset">reset</option>
+            </select>
+          </div>
+          <div class="timeline" id="log"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">
+              <span data-icon="filetext"></span>
+              <span>Incident Lifecycle Audit</span>
+            </div>
+            <span class="panel-sub mono" id="audit-count">0 incidents</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Service</th>
+                  <th>Severity</th>
+                  <th>Junction</th>
+                  <th>Created</th>
+                  <th>Assigned</th>
+                  <th>Wait</th>
+                  <th>Arrived</th>
+                  <th>Response</th>
+                  <th>Unit</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    /* ==========================================================================
+       Icons (crisp Lucide-aligned inline SVGs, zero external runtime dependency)
+       ========================================================================== */
+    const ICONS = {
+      map: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
+      truck: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17h4V5H2v12h3"/><path d="M20 17h2v-3.34a4 4 0 0 0-1.17-2.83L19 9h-5"/><circle cx="7.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>',
+      chart: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+      list: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
+      sparkles: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+      send: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>',
+      step: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>',
+      play: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>',
+      pause: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>',
+      rotate: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>',
+      radio: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>',
+      compass: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+      plus: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+      minus: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+      maximize2: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+      expand: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+      sliders: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+      alert: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+      inbox: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>',
+      cpu: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>',
+      filetext: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+      sun: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+      moon: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>'
+    };
+
+    function hydrateIcons(root = document) {
+      root.querySelectorAll('[data-icon]').forEach(el => {
+        const key = el.getAttribute('data-icon');
+        if (ICONS[key]) el.innerHTML = ICONS[key];
+      });
+    }
+
+    /* ==========================================================================
+       Constants & State
+       ========================================================================== */
+    const TYPES = ['Medical', 'Fire', 'Police'];
+    const UNIT_KINDS = ['Ambulance', 'Fire Engine', 'Police Cruiser'];
+    const KIND_COLORS = ['var(--accent)', 'var(--critical)', 'var(--police)'];
+    const KIND_TEXT_COLORS = ['var(--accent-text)', 'var(--critical)', 'var(--police)'];
+    const KIND_BADGE_CLASSES = ['badge-med', 'badge-fire', 'badge-pol'];
+    const LEVELS = ['Low', 'Medium', 'High', 'Critical'];
+    const SEV_COLORS = { 1: 'var(--sev-low)', 2: 'var(--police)', 3: 'var(--warning)', 4: 'var(--critical)' };
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+
+    const MAP_W = 920;
+    const MAP_H = 580;
+    const ORIGIN_X = 95;
+    const ORIGIN_Y = 75;
+    const STEP_X = 146;
+    const STEP_Y = 142;
+
+    const jx = n => ORIGIN_X + (n % 6) * STEP_X;
+    const jy = n => ORIGIN_Y + Math.floor(n / 6) * STEP_Y;
+
+    let s = null;
+    let timer = null;
+    let busy = false;
+    let currentView = 'operations';
+    let incidentFilter = 'all';
+    let compareResults = null;
+    let dsaVisible = true;
+    let errorBanner = '';
+
+    // Map selection & interactive camera state
+    let selection = null; // { type: 'road'|'vehicle'|'incident'|'junction', id: number }
+    let layers = { footprints: true, stations: true, routes: true, roadMeta: true };
+    let cam = { scale: 1, tx: 0, ty: 0 };
+    let isPanning = false;
+    let panStart = { x: 0, y: 0, tx: 0, ty: 0 };
+    let didPanDrag = false;
+
+    // Smooth vehicle interpolation cache
+    const vehicleAnim = {}; // id -> { x, y, angle, startX, startY, targetX, targetY, targetAngle, startTime }
+    let animFrameId = null;
+
+    /* ==========================================================================
+       Helpers
+       ========================================================================== */
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    function svgEl(tag, attrs = {}) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, v);
+      }
+      return el;
+    }
+
+    function findRoad(a, b) {
+      if (!s) return null;
+      return s.roads.find(r => (r.a === a && r.b === b) || (r.a === b && r.b === a)) || null;
+    }
+
+    function computeVehicleEta(v) {
+      if (!s || !v) return { text: '—', minutes: null, blocked: false };
+      if (v.status === 'Available') return { text: '—', minutes: null, blocked: false };
+      if (v.status === 'On scene') return { text: 'On scene', minutes: 0, blocked: false };
+
+      const target = v.status === 'Returning'
+        ? v.home
+        : (s.calls[v.call - 1] ? s.calls[v.call - 1].node : v.node);
+
+      if (v.node === target && v.left === 0) return { text: '0 min', minutes: 0, blocked: false };
+      if (!v.path || v.path.length < 2) {
+        return v.left > 0 ? { text: v.left + ' min', minutes: v.left, blocked: false } : { text: 'Re-route', minutes: null, blocked: true };
+      }
+
+      let total = 0;
+      let blocked = false;
+      for (let i = 0; i < v.path.length - 1; i++) {
+        const r = findRoad(v.path[i], v.path[i + 1]);
+        if (!r) { blocked = true; break; }
+        if (i === 0 && v.left > 0) {
+          total += v.left;
+        } else {
+          if (r.mode === 0) { blocked = true; break; }
+          total += r.time * r.mode;
+        }
+      }
+      if (blocked) return { text: 'Re-route', minutes: null, blocked: true };
+      return { text: total + ' min', minutes: total, blocked: false };
+    }
+
+    function vehicleTargetPos(v) {
+      // If vehicle is actively traversing a road segment (left > 0), interpolate along road
+      if (v.left > 0 && v.path && v.path.length >= 2) {
+        const a = v.path[0];
+        const b = v.path[1];
+        const r = findRoad(a, b);
+        const denom = r ? Math.max(1, r.mode > 0 ? r.time * r.mode : r.time) : Math.max(1, v.left);
+        const frac = Math.min(0.92, Math.max(0.08, (denom - v.left) / denom));
+        const x1 = jx(a), y1 = jy(a), x2 = jx(b), y2 = jy(b);
+        const angle = Math.atan2(y2 - y1, x2 - x1) * (180 / Math.PI);
+        return {
+          x: x1 + (x2 - x1) * frac,
+          y: y1 + (y2 - y1) * frac,
+          angle
+        };
+      }
+
+      // Otherwise parked/waiting/on-scene at v.node; offset deterministically if multiple units share node
+      const sameNode = s.vehicles.filter(u => !(u.left > 0 && u.path && u.path.length >= 2) && u.node === v.node);
+      const idx = sameNode.findIndex(u => u.id === v.id);
+      const count = sameNode.length;
+      let ox = 0, oy = 18;
+      if (count === 1) {
+        ox = 0; oy = 21;
+      } else if (count === 2) {
+        ox = idx === 0 ? -18 : 18;
+        oy = 21;
+      } else {
+        const ang = (idx / count) * Math.PI * 2 - Math.PI / 2;
+        ox = Math.cos(ang) * 24;
+        oy = Math.sin(ang) * 24;
+      }
+      let angle = 0;
+      if (v.path && v.path.length >= 2) {
+        angle = Math.atan2(jy(v.path[1]) - jy(v.path[0]), jx(v.path[1]) - jx(v.path[0])) * (180 / Math.PI);
+      }
+      return { x: jx(v.node) + ox, y: jy(v.node) + oy, angle };
+    }
+
+    function createServiceIconSVG(kind, size = 12) {
+      const color = KIND_TEXT_COLORS[kind] || 'var(--text-primary)';
+      if (kind === 0) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="7" y="2" width="2" height="12" rx="0.5" fill="${color}"/><rect x="2" y="7" width="12" height="2" rx="0.5" fill="${color}"/></svg>`;
+      }
+      if (kind === 1) {
+        return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8.5 1.5C8.5 1.5 12 4.8 12 8.8A4 4 0 1 1 4 8.8c0-2 1.2-3.8 2.3-4.8 0 1.4.8 2.2 1.5 2.4-.2-1.8.7-4.9.7-4.9Z" fill="${color}"/></svg>`;
+      }
+      return `<svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.5 13 3.6v3.9c0 3.2-2.1 5.8-5 7-2.9-1.2-5-3.8-5-7V3.6L8 1.5Z" stroke="${color}" stroke-width="1.5" fill="var(--police-dim)"/></svg>`;
+    }
+
+    function createVehicleBadgeSVG(kind) {
+      if (kind === 0) {
+        return `<svg width="28" height="18" viewBox="-14 -9 28 18" aria-hidden="true">
+          <rect x="-12" y="-7" width="24" height="14" rx="3" fill="var(--veh-med-body)" stroke="var(--accent)" stroke-width="1.4"/>
+          <rect x="4" y="-5.5" width="5" height="11" rx="1.2" fill="var(--veh-med-cab)"/>
+          <rect x="-7" y="-1.3" width="8" height="2.6" rx="0.5" fill="var(--accent)"/>
+          <rect x="-4.3" y="-4" width="2.6" height="8" rx="0.5" fill="var(--accent)"/>
+        </svg>`;
+      }
+      if (kind === 1) {
+        return `<svg width="28" height="18" viewBox="-14 -9 28 18" aria-hidden="true">
+          <rect x="-13" y="-7" width="26" height="14" rx="2.5" fill="var(--veh-fire-body)" stroke="var(--critical)" stroke-width="1.4"/>
+          <rect x="5" y="-5.5" width="5.5" height="11" rx="1" fill="var(--veh-fire-cab)"/>
+          <line x1="-10" y1="-2.5" x2="3" y2="-2.5" stroke="var(--critical)" stroke-width="1.4"/>
+          <line x1="-10" y1="2.5" x2="3" y2="2.5" stroke="var(--critical)" stroke-width="1.4"/>
+          <line x1="-8" y1="-3" x2="-8" y2="3" stroke="var(--veh-fire-rung)" stroke-width="1"/>
+          <line x1="-4" y1="-3" x2="-4" y2="3" stroke="var(--veh-fire-rung)" stroke-width="1"/>
+          <line x1="0" y1="-3" x2="0" y2="3" stroke="var(--veh-fire-rung)" stroke-width="1"/>
+        </svg>`;
+      }
+      return `<svg width="28" height="18" viewBox="-14 -9 28 18" aria-hidden="true">
+        <rect x="-12" y="-6.5" width="24" height="13" rx="3.5" fill="var(--veh-pol-body)" stroke="var(--police)" stroke-width="1.4"/>
+        <rect x="3.5" y="-4.5" width="4.5" height="9" rx="1" fill="var(--veh-pol-cab)"/>
+        <rect x="-2" y="-5" width="2.5" height="5" rx="0.5" fill="var(--police)"/>
+        <rect x="-2" y="0" width="2.5" height="5" rx="0.5" fill="var(--veh-pol-bar2)"/>
+      </svg>`;
+    }
+
+    /* ==========================================================================
+       Theme Management
+       ========================================================================== */
+    function currentTheme() {
+      return document.documentElement.getAttribute('data-theme') === 'day' ? 'day' : 'night';
+    }
+
+    function syncThemeToggle() {
+      const isDay = currentTheme() === 'day';
+      const btn = document.getElementById('theme-toggle');
+      const iconEl = document.getElementById('theme-icon');
+      const labelEl = document.getElementById('theme-label');
+      if (!btn || !iconEl || !labelEl) return;
+      // Show target/active state clearly: sun when Day active (or moon to switch to Night)
+      iconEl.innerHTML = isDay ? ICONS.sun : ICONS.moon;
+      labelEl.textContent = isDay ? 'Day' : 'Night';
+      const nextLabel = isDay ? 'Switch to Night Mode' : 'Switch to Day Mode';
+      btn.setAttribute('aria-label', nextLabel);
+      btn.setAttribute('title', nextLabel);
+      btn.setAttribute('aria-pressed', String(isDay));
+    }
+
+    let themeAnimTimer = null;
+    function toggleTheme() {
+      const next = currentTheme() === 'day' ? 'night' : 'day';
+      document.documentElement.classList.add('theme-anim');
+      document.documentElement.setAttribute('data-theme', next);
+      try {
+        localStorage.setItem('rescueiq-theme', next);
+      } catch (e) {}
+      syncThemeToggle();
+      if (themeAnimTimer) clearTimeout(themeAnimTimer);
+      themeAnimTimer = setTimeout(() => {
+        document.documentElement.classList.remove('theme-anim');
+      }, 220);
+    }
+
+    /* ==========================================================================
+       Initialization & API
+       ========================================================================== */
+    function initControls() {
+      hydrateIcons();
+      syncThemeToggle();
+      const kindEl = document.getElementById('kind');
+      const sevEl = document.getElementById('severity');
+      const nodeEl = document.getElementById('node');
+
+      kindEl.innerHTML = TYPES.map((t, i) => `<option value="${i}">${t}</option>`).join('');
+      sevEl.innerHTML = LEVELS.map((l, i) => `<option value="${i + 1}">${i + 1} · ${l}</option>`).join('');
+      sevEl.value = '4';
+      nodeEl.innerHTML = Array.from({ length: 24 }, (_, i) => `<option value="${i}">Junction ${i}</option>`).join('');
+      syncNodePreview();
+
+      document.querySelectorAll('.nav-tab[data-view]').forEach(btn => {
+        btn.addEventListener('click', () => switchView(btn.dataset.view));
+      });
+
+      document.getElementById('compare').addEventListener('click', runCompare);
+      initMapInteractions();
+      buildStaticMapLayers();
+    }
+
+    function syncNodePreview() {
+      const el = document.getElementById('node');
+      document.getElementById('create-node-preview').textContent = 'J' + el.value;
+    }
+
+    function switchView(viewName) {
+      currentView = viewName;
+      document.querySelectorAll('.nav-tab[data-view]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.view === viewName);
+      });
+      document.querySelectorAll('.view').forEach(v => {
+        v.classList.toggle('active', v.id === 'view-' + viewName);
+      });
+      if (s) render();
+    }
+
+    function toggle() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      } else {
+        timer = setInterval(() => {
+          if (!busy) act('tick');
+        }, 1000);
+      }
+      updatePlayButton();
+    }
+
+    function updatePlayButton() {
+      const btn = document.getElementById('play');
+      const dot = document.getElementById('live-dot');
+      const running = Boolean(timer);
+      btn.classList.toggle('btn-active', running);
+      btn.innerHTML = (running ? ICONS.pause : ICONS.play) + `<span id="play-label">${running ? 'Pause' : 'Play'}</span>`;
+      dot.classList.toggle('playing', running);
+    }
+
+    async function act(actionName, extra = {}) {
+      if (busy) return;
+      busy = true;
+      errorBanner = '';
+      try {
+        const res = await fetch('/api', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: actionName, ...extra })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Command failed');
+        s = data;
+        if (actionName === 'reset') {
+          selection = null;
+        }
+        render();
+      } catch (err) {
+        errorBanner = err.message;
+        renderStatusBar();
+      } finally {
+        busy = false;
+      }
+    }
+
+    function dispatch() {
+      const fifo = document.getElementById('policy').value === '1';
+      const distance = document.getElementById('allocation').value === '1';
+      act('dispatch', { fifo, distance });
+    }
+
+    function createCall() {
+      const node = +document.getElementById('node').value;
+      const kind = +document.getElementById('kind').value;
+      const severity = +document.getElementById('severity').value;
+      const descEl = document.getElementById('desc');
+      const description = descEl.value;
+      act('add', { node, kind, severity, description }).then(() => {
+        if (!errorBanner) descEl.value = '';
+      });
+    }
+
+    function applyRoad() {
+      const roadIdx = +document.getElementById('road').value;
+      const modeVal = +document.getElementById('mode').value;
+      act('road', { road: roadIdx, mode: modeVal });
+    }
+
+    function onRoadSelectChange() {
+      const idx = +document.getElementById('road').value;
+      if (!s || !s.roads[idx]) return;
+      document.getElementById('mode').value = String(s.roads[idx].mode);
+      selection = { type: 'road', id: idx };
+      renderMapDynamic();
+      renderSelectionPill();
+    }
+
+    /* ==========================================================================
+       Static City Geography Layer (Preserves 24-node / 38-road Topology)
+       ========================================================================== */
+    function buildStaticMapLayers() {
+      const base = document.getElementById('layer-base');
+      base.replaceChildren();
+
+      // Subtle urban background grid frame
+      base.appendChild(svgEl('rect', {
+        x: 0, y: 0, width: MAP_W, height: MAP_H, fill: 'var(--map-bg)'
+      }));
+
+      // Outer subtle river/waterfront channel on south-east edge (purely contextual)
+      base.appendChild(svgEl('path', {
+        d: `M 0 548 Q 260 536 520 550 T 920 540 L 920 580 L 0 580 Z`,
+        fill: 'var(--map-water-fill)', stroke: 'var(--map-water-stroke)', 'stroke-width': 1
+      }));
+
+      // Parks in 3 blocks: (col 1, row 1), (col 3, row 0), (col 4, row 2)
+      const parks = new Set(['1,1', '3,0', '4,2']);
+      const districtLabels = {
+        '0,0': 'WESTGATE', '2,0': 'NORTHSIDE', '4,0': 'HILLSIDE',
+        '1,1': 'CIVIC PARK', '3,1': 'MIDTOWN', '0,2': 'FOUNDRY',
+        '2,2': 'CENTRAL', '4,2': 'OAK RESERVE'
+      };
+
+      // Build 5x3 city blocks cleanly inside road corridors
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 5; col++) {
+          const bx = ORIGIN_X + col * STEP_X + 14;
+          const by = ORIGIN_Y + row * STEP_Y + 14;
+          const bw = STEP_X - 28;
+          const bh = STEP_Y - 28;
+          const key = `${col},${row}`;
+          const isPark = parks.has(key);
+
+          const g = svgEl('g', { class: 'city-block' });
+          g.appendChild(svgEl('rect', {
+            x: bx, y: by, width: bw, height: bh, rx: 4,
+            fill: isPark ? 'var(--map-park-fill)' : 'var(--map-block-fill)',
+            stroke: isPark ? 'var(--map-park-stroke)' : 'var(--map-block-stroke)',
+            'stroke-width': 1
+          }));
+
+          if (isPark) {
+            g.appendChild(svgEl('rect', {
+              x: bx + 4, y: by + 4, width: bw - 8, height: bh - 8, rx: 3,
+              fill: 'url(#park-hatch)'
+            }));
+            g.appendChild(svgEl('path', {
+              d: `M ${bx + 12} ${by + bh - 12} Q ${bx + bw * 0.5} ${by + bh * 0.45} ${bx + bw - 12} ${by + 16}`,
+              fill: 'none', stroke: 'var(--map-park-path)', 'stroke-width': 1.5, 'stroke-dasharray': '3 3'
+            }));
+            // Subtle tree canopies
+            [[0.25, 0.3], [0.72, 0.68], [0.35, 0.72], [0.68, 0.28]].forEach(([px, py]) => {
+              g.appendChild(svgEl('circle', {
+                cx: bx + bw * px, cy: by + bh * py, r: 6.5,
+                fill: 'var(--map-park-tree-fill)', stroke: 'var(--map-park-tree-stroke)', 'stroke-width': 0.8
+              }));
+            });
+          } else {
+            // Deterministic architectural building footprints inside parcel
+            const seed = (row * 7 + col * 13) % 4;
+            const pads = [
+              [[8, 8, 44, 34], [60, 8, 50, 26], [8, 52, 34, 52], [50, 44, 60, 60]],
+              [[8, 8, 62, 32], [78, 8, 32, 46], [8, 48, 48, 56], [64, 62, 46, 42]],
+              [[10, 10, 38, 44], [56, 10, 52, 40], [10, 62, 54, 42], [72, 58, 36, 46]],
+              [[8, 8, 48, 42], [64, 8, 46, 42], [8, 58, 102, 46]]
+            ][seed];
+            for (const [fx, fy, fw, fh] of pads) {
+              g.appendChild(svgEl('rect', {
+                x: bx + fx, y: by + fy, width: fw, height: fh, rx: 2,
+                fill: 'var(--map-building-fill)', stroke: 'var(--map-building-stroke)', 'stroke-width': 1
+              }));
+            }
+          }
+
+          if (districtLabels[key]) {
+            const lbl = svgEl('text', {
+              x: bx + bw / 2, y: by + bh / 2 + 3,
+              'text-anchor': 'middle',
+              fill: isPark ? 'var(--map-label-park)' : 'var(--map-label-district)',
+              'font-size': '9.5',
+              'font-weight': '600',
+              'letter-spacing': '0.1em'
+            });
+            lbl.textContent = districtLabels[key];
+            g.appendChild(lbl);
+          }
+
+          base.appendChild(g);
+        }
+      }
+
+      // Perimeter subtle city parcels so edges look cohesive
+      for (let col = 0; col < 5; col++) {
+        const bx = ORIGIN_X + col * STEP_X + 14;
+        const bw = STEP_X - 28;
+        base.appendChild(svgEl('rect', {
+          x: bx, y: 18, width: bw, height: 42, rx: 3,
+          fill: 'var(--map-perim-fill)', stroke: 'var(--map-perim-stroke)', 'stroke-width': 1
+        }));
+      }
+    }
+
+    function renderStationsLayer() {
+      const g = document.getElementById('layer-stations');
+      g.replaceChildren();
+      g.style.display = layers.stations ? '' : 'none';
+      if (!s || !layers.stations) return;
+
+      // Deduplicate home nodes (each of the 9 vehicles has a unique home node in [0,5,18,11,14,2,22,8,16])
+      const seen = new Set();
+      for (const v of s.vehicles) {
+        if (seen.has(v.home)) continue;
+        seen.add(v.home);
+        const cx = jx(v.home);
+        const cy = jy(v.home);
+        const col = v.home % 6;
+        const row = Math.floor(v.home / 6);
+        const dx = col === 5 ? -32 : 30;
+        const dy = row === 3 ? -28 : 28;
+        const sx = cx + dx;
+        const sy = cy + dy;
+        const color = KIND_COLORS[v.kind];
+        const tag = ['MED', 'FIRE', 'POL'][v.kind];
+
+        const st = svgEl('g', { style: 'pointer-events:none;' });
+        st.appendChild(svgEl('line', {
+          x1: cx, y1: cy, x2: sx, y2: sy,
+          stroke: color, 'stroke-width': 1, 'stroke-dasharray': '2 2', opacity: 0.45
+        }));
+        st.appendChild(svgEl('rect', {
+          x: sx - 16, y: sy - 9, width: 32, height: 18, rx: 3,
+          fill: 'var(--map-station-bg)', stroke: color, 'stroke-width': 1, opacity: 0.95
+        }));
+        const txt = svgEl('text', {
+          x: sx, y: sy + 3.2, 'text-anchor': 'middle',
+          fill: KIND_TEXT_COLORS[v.kind], 'font-size': '8.5', 'font-weight': '600',
+          'font-family': 'IBM Plex Mono, monospace'
+        });
+        txt.textContent = tag;
+        st.appendChild(txt);
+        g.appendChild(st);
+      }
+    }
+
+    /* ==========================================================================
+       Map Pan, Zoom, Tooltip & Fullscreen
+       ========================================================================== */
+    function initMapInteractions() {
+      const vp = document.getElementById('map-viewport');
+      const svg = document.getElementById('map');
+
+      vp.addEventListener('wheel', e => {
+        e.preventDefault();
+        const rect = svg.getBoundingClientRect();
+        const mx = ((e.clientX - rect.left) / rect.width) * MAP_W;
+        const my = ((e.clientY - rect.top) / rect.height) * MAP_H;
+        const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
+        zoomAtPoint(factor, mx, my);
+      }, { passive: false });
+
+      vp.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        if (e.target.closest('button')) return;
+        isPanning = true;
+        didPanDrag = false;
+        panStart = { x: e.clientX, y: e.clientY, tx: cam.tx, ty: cam.ty };
+        vp.classList.add('panning');
+      });
+
+      window.addEventListener('mousemove', e => {
+        if (!isPanning) return;
+        const dxPx = e.clientX - panStart.x;
+        const dyPx = e.clientY - panStart.y;
+        if (Math.hypot(dxPx, dyPx) > 4) didPanDrag = true;
+        const rect = svg.getBoundingClientRect();
+        const scaleX = MAP_W / rect.width;
+        const scaleY = MAP_H / rect.height;
+        cam.tx = panStart.tx + dxPx * scaleX;
+        cam.ty = panStart.ty + dyPx * scaleY;
+        applyCamera();
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (!isPanning) return;
+        isPanning = false;
+        vp.classList.remove('panning');
+      });
+
+      vp.addEventListener('mouseleave', () => hideTooltip());
+    }
+
+    function zoomAtPoint(factor, mx, my) {
+      const nextScale = Math.min(2.8, Math.max(0.75, cam.scale * factor));
+      const ratio = nextScale / cam.scale;
+      cam.tx = mx - (mx - cam.tx) * ratio;
+      cam.ty = my - (my - cam.ty) * ratio;
+      cam.scale = nextScale;
+      applyCamera();
+    }
+
+    function zoomMap(factor) {
+      zoomAtPoint(factor, MAP_W / 2, MAP_H / 2);
+    }
+
+    function resetMapView() {
+      cam = { scale: 1, tx: 0, ty: 0 };
+      applyCamera();
+    }
+
+    function applyCamera() {
+      const g = document.getElementById('map-camera');
+      g.setAttribute('transform', `translate(${cam.tx.toFixed(2)}, ${cam.ty.toFixed(2)}) scale(${cam.scale.toFixed(3)})`);
+    }
+
+    function toggleFullscreen() {
+      const panel = document.getElementById('map-panel');
+      if (!document.fullscreenElement) {
+        panel.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+
+    function toggleLayer(name, btn) {
+      layers[name] = !layers[name];
+      btn.classList.toggle('on', layers[name]);
+      if (name === 'footprints') {
+        document.getElementById('layer-base').style.display = layers.footprints ? '' : 'none';
+      } else if (name === 'stations') {
+        renderStationsLayer();
+      } else {
+        renderMapDynamic();
+      }
+    }
+
+    function showTooltip(evt, title, meta) {
+      const vp = document.getElementById('map-viewport');
+      const tt = document.getElementById('map-tooltip');
+      const rect = vp.getBoundingClientRect();
+      tt.innerHTML = `<div class="tt-title">${title}</div><div class="tt-meta">${meta}</div>`;
+      const x = Math.min(rect.width - 230, Math.max(8, evt.clientX - rect.left + 14));
+      const y = Math.min(rect.height - 64, Math.max(8, evt.clientY - rect.top + 14));
+      tt.style.left = x + 'px';
+      tt.style.top = y + 'px';
+      tt.classList.add('visible');
+    }
+
+    function hideTooltip() {
+      document.getElementById('map-tooltip').classList.remove('visible');
+    }
+
+    function clearSelection() {
+      selection = null;
+      renderSelectionPill();
+      renderMapDynamic();
+      renderCalls();
+    }
+
+    function selectOnMap(type, id) {
+      selection = { type, id };
+      if (type === 'road') {
+        document.getElementById('road').value = String(id);
+        if (s && s.roads[id]) document.getElementById('mode').value = String(s.roads[id].mode);
+      } else if (type === 'junction') {
+        document.getElementById('node').value = String(id);
+        syncNodePreview();
+      } else if (type === 'incident') {
+        const c = s.calls.find(x => x.id === id);
+        if (c) {
+          document.getElementById('node').value = String(c.node);
+          syncNodePreview();
+        }
+      }
+      renderSelectionPill();
+      renderMapDynamic();
+      renderCalls();
+    }
+
+    function renderSelectionPill() {
+      const pill = document.getElementById('map-selection-pill');
+      const txt = document.getElementById('map-selection-text');
+      if (!selection || !s) {
+        pill.classList.remove('visible');
+        return;
+      }
+      let summary = '';
+      if (selection.type === 'road') {
+        const r = s.roads[selection.id];
+        if (r) {
+          const cond = r.mode === 0 ? 'Closed' : (r.mode === 3 ? 'Congested ×3' : 'Open');
+          summary = `Road J${r.a}–J${r.b} · ${cond} · ${r.mode ? (r.time * r.mode) + ' min' : 'Blocked'} · ${r.km} km`;
+        }
+      } else if (selection.type === 'junction') {
+        const activeCalls = s.calls.filter(c => c.node === selection.id && c.status !== 'Resolved').length;
+        const unitsHere = s.vehicles.filter(v => v.node === selection.id).map(v => 'U' + (v.id + 1)).join(', ');
+        summary = `Junction J${selection.id} · ${activeCalls} active incident(s)${unitsHere ? ' · Units: ' + unitsHere : ''}`;
+      } else if (selection.type === 'vehicle') {
+        const v = s.vehicles.find(u => u.id === selection.id);
+        if (v) {
+          const eta = computeVehicleEta(v);
+          summary = `U${v.id + 1} (${UNIT_KINDS[v.kind]}) · ${v.status}${v.call ? ' · Call #' + v.call : ''} · ETA ${eta.text}`;
+        }
+      } else if (selection.type === 'incident') {
+        const c = s.calls.find(x => x.id === selection.id);
+        if (c) {
+          summary = `Incident #${c.id} · ${TYPES[c.kind]} · ${LEVELS[c.severity - 1]} @ J${c.node} · ${c.status}`;
+        }
+      }
+      if (!summary) {
+        pill.classList.remove('visible');
+        return;
+      }
+      txt.textContent = summary;
+      pill.classList.add('visible');
+    }
+
+    /* ==========================================================================
+       Main Render Pipeline
+       ========================================================================== */
+    function render() {
+      if (!s) return;
+
+      // Populate road selector once
+      const roadSelect = document.getElementById('road');
+      if (!roadSelect.options.length) {
+        roadSelect.innerHTML = s.roads.map((r, i) => `<option value="${i}">Road J${r.a} – J${r.b} (${r.km} km)</option>`).join('');
+      }
+
+      // Header & KPIs
+      const waitingCalls = s.calls.filter(c => c.status === 'Waiting');
+      const activeCalls = s.calls.filter(c => c.status === 'Dispatched' || c.status === 'On scene');
+      const resolvedCalls = s.calls.filter(c => c.status === 'Resolved');
+      const readyUnits = s.vehicles.filter(v => v.status === 'Available').length;
+
+      document.getElementById('hdr-clock').textContent = `T+${s.clock}m`;
+      document.getElementById('kpi-clock').textContent = `${s.clock} min`;
+
+      const kpiWait = document.getElementById('kpi-waiting');
+      kpiWait.textContent = String(waitingCalls.length);
+      kpiWait.className = 'kpi-val' + (waitingCalls.some(c => c.severity === 4) ? ' crit' : waitingCalls.length ? ' warn' : '');
+
+      document.getElementById('kpi-active').textContent = String(activeCalls.length);
+      document.getElementById('kpi-units').textContent = `${readyUnits}/${s.vehicles.length}`;
+      document.getElementById('kpi-resolved').textContent = String(resolvedCalls.length);
+
+      // Nav badges
+      const openCount = waitingCalls.length + activeCalls.length;
+      const opsBadge = document.getElementById('tab-badge-ops');
+      opsBadge.textContent = String(openCount);
+      opsBadge.classList.toggle('urgent', waitingCalls.some(c => c.severity === 4));
+      document.getElementById('tab-badge-fleet').textContent = `${readyUnits}/${s.vehicles.length}`;
+      document.getElementById('tab-badge-activity').textContent = String(s.history.length);
+
+      // Undo button state
+      const undoBtn = document.getElementById('btn-undo');
+      undoBtn.disabled = !s.undo || s.undo.length === 0;
+      undoBtn.textContent = s.undo && s.undo.length ? `Undo (${s.undo.length})` : 'Undo';
+
+      // Heap inline preview in Dispatch Policy card
+      renderHeapPreview();
+      renderStatusBar();
+      renderStationsLayer();
+      renderMapDynamic();
+      renderSelectionPill();
+      renderCalls();
+      renderFleet();
+      renderDSA();
+      renderActivity();
+    }
+
+    function renderStatusBar() {
+      const bar = document.getElementById('status-bar');
+      const msgEl = document.getElementById('msg');
+      if (errorBanner) {
+        bar.classList.add('error');
+        msgEl.textContent = errorBanner;
+      } else {
+        bar.classList.remove('error');
+        msgEl.textContent = s ? s.message : 'Ready';
+      }
+    }
+
+    function renderHeapPreview() {
+      const el = document.getElementById('heap');
+      const isFifo = document.getElementById('policy').value === '1';
+      if (!s.heap || !s.heap.length) {
+        el.textContent = 'Queue empty · no pending calls';
+        return;
+      }
+      if (isFifo) {
+        const waiting = s.calls.filter(c => c.status === 'Waiting');
+        el.textContent = 'FIFO order: ' + waiting.map(c => `#${c.id}`).join(' → ');
+      } else {
+        el.textContent = 'Heap: ' + s.heap.map(id => `#${id}`).join(' → ');
+      }
+    }
+
+    /* ==========================================================================
+       Dynamic Map Rendering + Smooth Vehicle Movement
+       ========================================================================== */
+    function renderMapDynamic() {
+      if (!s) return;
+
+      // Determine highlighted incident/vehicle/junction
+      let hlCallId = null;
+      let hlVehicleId = null;
+      let hlJunctionId = null;
+
+      if (selection) {
+        if (selection.type === 'incident') {
+          hlCallId = selection.id;
+          const c = s.calls.find(x => x.id === hlCallId);
+          if (c) {
+            hlJunctionId = c.node;
+            if (c.vehicle !== undefined && c.vehicle !== null) hlVehicleId = c.vehicle;
+          }
+        } else if (selection.type === 'vehicle') {
+          hlVehicleId = selection.id;
+          const v = s.vehicles.find(u => u.id === hlVehicleId);
+          if (v && v.call) hlCallId = v.call;
+        } else if (selection.type === 'junction') {
+          hlJunctionId = selection.id;
+        }
+      }
+
+      // 1. Roads Layer
+      const roadsG = document.getElementById('layer-roads');
+      roadsG.replaceChildren();
+      s.roads.forEach((r, i) => {
+        const x1 = jx(r.a), y1 = jy(r.a), x2 = jx(r.b), y2 = jy(r.b);
+        const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+        const isSel = selection && selection.type === 'road' && selection.id === i;
+
+        const grp = svgEl('g', { style: 'cursor:pointer;' });
+        grp.addEventListener('click', e => {
+          if (didPanDrag) return;
+          e.stopPropagation();
+          selectOnMap('road', i);
+        });
+        grp.addEventListener('mousemove', e => {
+          const cond = r.mode === 0 ? 'Closed' : (r.mode === 3 ? 'Congested ×3' : 'Open');
+          const costStr = r.mode === 0 ? 'Impassable' : `${r.time * r.mode} min · ${r.km} km`;
+          showTooltip(e, `Road J${r.a} – J${r.b}`, `${cond} · ${costStr}`);
+        });
+        grp.addEventListener('mouseleave', hideTooltip);
+
+        // Selection ring
+        if (isSel) {
+          grp.appendChild(svgEl('line', {
+            x1, y1, x2, y2, stroke: 'var(--accent)', 'stroke-width': 16, 'stroke-linecap': 'round', opacity: 0.45
+          }));
+        }
+
+        // Road casing
+        grp.appendChild(svgEl('line', {
+          x1, y1, x2, y2, stroke: 'var(--map-road-casing)', 'stroke-width': 13, 'stroke-linecap': 'round'
+        }));
+
+        // Road surface
+        const surfaceColor = r.mode === 0 ? 'var(--map-road-closed-fill)' : (r.mode === 3 ? 'var(--map-road-cong-fill)' : 'var(--map-road-open)');
+        grp.appendChild(svgEl('line', {
+          x1, y1, x2, y2, stroke: surfaceColor, 'stroke-width': 8, 'stroke-linecap': 'round'
+        }));
+
+        // Centerline / condition indicator
+        if (r.mode === 1) {
+          grp.appendChild(svgEl('line', {
+            x1, y1, x2, y2, stroke: 'var(--map-road-center)', 'stroke-width': 1, 'stroke-dasharray': '5 5'
+          }));
+        } else if (r.mode === 3) {
+          grp.appendChild(svgEl('line', {
+            x1, y1, x2, y2, stroke: 'var(--warning)', 'stroke-width': 2.2, 'stroke-dasharray': '6 5'
+          }));
+        } else if (r.mode === 0) {
+          grp.appendChild(svgEl('line', {
+            x1, y1, x2, y2, stroke: 'var(--critical)', 'stroke-width': 2, 'stroke-dasharray': '3 5'
+          }));
+        }
+
+        // Road weight or condition pill at midpoint
+        if (r.mode === 0) {
+          grp.appendChild(svgEl('circle', { cx: mx, cy: my, r: 8, fill: 'var(--map-road-closed-badge)', stroke: 'var(--critical)', 'stroke-width': 1.4 }));
+          grp.appendChild(svgEl('path', { d: `M${mx - 3.5} ${my - 3.5} L${mx + 3.5} ${my + 3.5} M${mx + 3.5} ${my - 3.5} L${mx - 3.5} ${my + 3.5}`, stroke: 'var(--critical)', 'stroke-width': 1.6, 'stroke-linecap': 'round' }));
+        } else if (r.mode === 3 || layers.roadMeta || isSel) {
+          const pillW = r.mode === 3 ? 30 : 22;
+          grp.appendChild(svgEl('rect', {
+            x: mx - pillW / 2, y: my - 7.5, width: pillW, height: 15, rx: 3,
+            fill: r.mode === 3 ? 'var(--map-weight-cong-bg)' : 'var(--map-weight-bg)',
+            stroke: r.mode === 3 ? 'var(--warning)' : (isSel ? 'var(--accent)' : 'var(--map-weight-stroke)'),
+            'stroke-width': 1
+          }));
+          const t = svgEl('text', {
+            x: mx, y: my + 3.2, 'text-anchor': 'middle',
+            fill: r.mode === 3 ? 'var(--warning-text)' : 'var(--map-weight-text)',
+            'font-size': '9', 'font-weight': '600',
+            'font-family': 'IBM Plex Mono, monospace'
+          });
+          t.textContent = r.mode === 3 ? `${r.time * 3}m` : `${r.time}m`;
+          grp.appendChild(t);
+        }
+
+        // Invisible wide hit target
+        grp.appendChild(svgEl('line', {
+          x1, y1, x2, y2, stroke: 'transparent', 'stroke-width': 20
+        }));
+
+        roadsG.appendChild(grp);
+      });
+
+      // 2. Planned Routes Layer
+      const routesG = document.getElementById('layer-routes');
+      routesG.replaceChildren();
+      if (layers.routes) {
+        s.vehicles.forEach(v => {
+          if (!v.path || v.path.length < 2) return;
+          const isHl = hlVehicleId === v.id;
+          const dimUnselected = hlVehicleId !== null && !isHl;
+          const isReturning = v.status === 'Returning';
+          const color = isReturning ? 'var(--police)' : KIND_COLORS[v.kind];
+          const arrowMarker = isReturning ? 'url(#route-arrow-pol)' : `url(#${['route-arrow-med', 'route-arrow-fire', 'route-arrow-pol'][v.kind]})`;
+
+          // Draw segment by segment so blocked segments ahead stand out clearly
+          for (let i = 0; i < v.path.length - 1; i++) {
+            const a = v.path[i], b = v.path[i + 1];
+            const road = findRoad(a, b);
+            const isBlockedAhead = road && road.mode === 0 && !(i === 0 && v.left > 0);
+            const segColor = isBlockedAhead ? 'var(--critical)' : color;
+            const line = svgEl('line', {
+              x1: jx(a), y1: jy(a), x2: jx(b), y2: jy(b),
+              stroke: segColor,
+              'stroke-width': isHl ? 4 : 2.8,
+              'stroke-linecap': 'round',
+              opacity: dimUnselected ? 0.25 : (isReturning ? 0.65 : 0.92),
+              class: isHl && !isBlockedAhead ? 'route-animated' : '',
+              'marker-end': i === v.path.length - 2 && !isBlockedAhead ? arrowMarker : ''
+            });
+            if (isReturning || isBlockedAhead) {
+              line.setAttribute('stroke-dasharray', isBlockedAhead ? '3 4' : '5 5');
+            }
+            line.style.pointerEvents = 'none';
+            routesG.appendChild(line);
+          }
+        });
+      }
+
+      // 3. Junctions Layer
+      const juncG = document.getElementById('layer-junctions');
+      juncG.replaceChildren();
+      for (let n = 0; n < 24; n++) {
+        const cx = jx(n), cy = jy(n);
+        const activeAtNode = s.calls.filter(c => c.node === n && c.status !== 'Resolved');
+        const maxSev = activeAtNode.reduce((m, c) => Math.max(m, c.severity), 0);
+        const isSel = hlJunctionId === n || (selection && selection.type === 'junction' && selection.id === n);
+
+        const grp = svgEl('g', { style: 'cursor:pointer;' });
+        grp.addEventListener('click', e => {
+          if (didPanDrag) return;
+          e.stopPropagation();
+          selectOnMap('junction', n);
+        });
+        grp.addEventListener('mousemove', e => {
+          const homeUnit = s.vehicles.find(v => v.home === n);
+          const stationStr = homeUnit ? `${TYPES[homeUnit.kind]} base` : 'City intersection';
+          const callStr = activeAtNode.length ? ` · ${activeAtNode.length} active call(s)` : '';
+          showTooltip(e, `Junction J${n}`, `${stationStr}${callStr} · Click to set call target`);
+        });
+        grp.addEventListener('mouseleave', hideTooltip);
+
+        if (isSel) {
+          grp.appendChild(svgEl('circle', {
+            cx, cy, r: 21, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.8, 'stroke-dasharray': '4 3'
+          }));
+        }
+
+        grp.appendChild(svgEl('circle', {
+          cx, cy, r: 14,
+          fill: activeAtNode.length ? 'var(--map-junc-active-fill)' : 'var(--map-junc-fill)',
+          stroke: activeAtNode.length ? SEV_COLORS[maxSev] : (isSel ? 'var(--accent)' : 'var(--map-junc-stroke)'),
+          'stroke-width': activeAtNode.length ? 2 : 1.4
+        }));
+
+        const label = svgEl('text', {
+          x: cx, y: cy + 4, 'text-anchor': 'middle',
+          fill: 'var(--map-junc-text)', 'font-size': '11', 'font-weight': '600',
+          'font-family': 'IBM Plex Mono, monospace',
+          style: 'pointer-events:none;'
+        });
+        label.textContent = String(n);
+        grp.appendChild(label);
+        juncG.appendChild(grp);
+      }
+
+      // 4. Emergency Incident Markers Layer
+      const incG = document.getElementById('layer-incidents');
+      incG.replaceChildren();
+      const byNode = new Map();
+      for (const c of s.calls) {
+        if (c.status === 'Resolved') continue;
+        if (!byNode.has(c.node)) byNode.set(c.node, []);
+        byNode.get(c.node).push(c);
+      }
+
+      byNode.forEach((list, node) => {
+        const cx = jx(node), cy = jy(node);
+        const topCall = [...list].sort((a, b) => b.severity - a.severity || a.id - b.id)[0];
+        const color = SEV_COLORS[topCall.severity];
+        const hasWaitingCritical = list.some(c => c.status === 'Waiting' && c.severity === 4);
+        const isHl = list.some(c => c.id === hlCallId);
+
+        const grp = svgEl('g', { style: 'cursor:pointer;' });
+        grp.addEventListener('click', e => {
+          if (didPanDrag) return;
+          e.stopPropagation();
+          selectOnMap('incident', topCall.id);
+        });
+        grp.addEventListener('mousemove', e => {
+          const desc = list.map(c => `#${c.id} ${TYPES[c.kind]} (${LEVELS[c.severity - 1]}, ${c.status})`).join('<br>');
+          showTooltip(e, `Incident @ J${node}`, desc);
+        });
+        grp.addEventListener('mouseleave', hideTooltip);
+
+        if (hasWaitingCritical || isHl) {
+          grp.appendChild(svgEl('circle', {
+            cx, cy, r: 17, fill: 'none', stroke: color, 'stroke-width': 1.6, class: 'pulse-ring'
+          }));
+        }
+
+        // Diamond beacon at top-right of junction
+        const bx = cx + 16, by = cy - 16;
+        grp.appendChild(svgEl('polygon', {
+          points: `${bx},${by - 10} ${bx + 10},${by} ${bx},${by + 10} ${bx - 10},${by}`,
+          fill: 'var(--map-beacon-bg)', stroke: color, 'stroke-width': 1.8
+        }));
+        const btxt = svgEl('text', {
+          x: bx, y: by + 3.2, 'text-anchor': 'middle',
+          fill: color, 'font-size': '8.5', 'font-weight': '700',
+          'font-family': 'IBM Plex Mono, monospace',
+          style: 'pointer-events:none;'
+        });
+        btxt.textContent = list.length > 1 ? String(list.length) : '!';
+        grp.appendChild(btxt);
+
+        incG.appendChild(grp);
+      });
+
+      // 5. Vehicles Layer (keyed per vehicle for smooth position interpolation)
+      syncVehiclesLayer(hlVehicleId);
+    }
+
+    function syncVehiclesLayer(hlVehicleId) {
+      const vehG = document.getElementById('layer-vehicles');
+
+      // Create vehicle SVG groups once, keyed by v.id
+      if (vehG.childElementCount !== s.vehicles.length) {
+        vehG.replaceChildren();
+        for (const v of s.vehicles) {
+          const g = svgEl('g', { id: `veh-marker-${v.id}`, style: 'cursor:pointer;' });
+
+          const halo = svgEl('circle', {
+            class: 'veh-halo', cx: 0, cy: 0, r: 18,
+            fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.6, 'stroke-dasharray': '3 2',
+            opacity: 0
+          });
+          g.appendChild(halo);
+
+          const body = svgEl('g', { class: 'veh-body' });
+          body.innerHTML = createVehicleBadgeSVG(v.kind).replace(/<svg[^>]*>|<\/svg>/g, '');
+          g.appendChild(body);
+
+          // Crisp unit tag pill below icon
+          const tagGroup = svgEl('g', { transform: 'translate(0, 14)', style: 'pointer-events:none;' });
+          tagGroup.appendChild(svgEl('rect', {
+            x: -11, y: -5.5, width: 22, height: 11, rx: 2.5,
+            fill: 'var(--map-veh-tag-bg)', stroke: KIND_COLORS[v.kind], 'stroke-width': 0.9
+          }));
+          const tagTxt = svgEl('text', {
+            x: 0, y: 2.8, 'text-anchor': 'middle',
+            fill: 'var(--map-veh-tag-text)', 'font-size': '8', 'font-weight': '600',
+            'font-family': 'IBM Plex Mono, monospace'
+          });
+          tagTxt.textContent = `U${v.id + 1}`;
+          tagGroup.appendChild(tagTxt);
+          g.appendChild(tagGroup);
+
+          g.addEventListener('click', e => {
+            if (didPanDrag) return;
+            e.stopPropagation();
+            selectOnMap('vehicle', v.id);
+          });
+          g.addEventListener('mousemove', e => {
+            const liveV = s.vehicles.find(u => u.id === v.id);
+            if (!liveV) return;
+            const eta = computeVehicleEta(liveV);
+            const dest = liveV.call ? `Call #${liveV.call}` : `Base J${liveV.home}`;
+            showTooltip(e, `U${liveV.id + 1} · ${UNIT_KINDS[liveV.kind]}`, `${liveV.status} · Node J${liveV.node} · ${dest} · ETA ${eta.text}`);
+          });
+          g.addEventListener('mouseleave', hideTooltip);
+
+          vehG.appendChild(g);
+        }
+      }
+
+      const now = performance.now();
+      let needsAnim = false;
+
+      for (const v of s.vehicles) {
+        const target = vehicleTargetPos(v);
+        const cur = vehicleAnim[v.id];
+        if (!cur) {
+          vehicleAnim[v.id] = {
+            x: target.x, y: target.y, angle: target.angle,
+            startX: target.x, startY: target.y,
+            targetX: target.x, targetY: target.y,
+            targetAngle: target.angle,
+            startTime: now
+          };
+          applyVehicleTransform(v.id, target.x, target.y, target.angle, hlVehicleId === v.id, v);
+        } else {
+          if (Math.hypot(cur.targetX - target.x, cur.targetY - target.y) > 0.5) {
+            cur.startX = cur.x;
+            cur.startY = cur.y;
+            cur.targetX = target.x;
+            cur.targetY = target.y;
+            cur.targetAngle = target.angle;
+            cur.startTime = now;
+            needsAnim = true;
+          } else {
+            cur.angle = target.angle;
+            applyVehicleTransform(v.id, cur.x, cur.y, cur.angle, hlVehicleId === v.id, v);
+          }
+        }
+      }
+
+      if (needsAnim && !animFrameId) {
+        animFrameId = requestAnimationFrame(stepVehicleAnimation);
+      }
+    }
+
+    function applyVehicleTransform(id, x, y, angle, isSelected, v) {
+      const g = document.getElementById(`veh-marker-${id}`);
+      if (!g) return;
+      g.setAttribute('transform', `translate(${x.toFixed(2)}, ${y.toFixed(2)})`);
+      const body = g.querySelector('.veh-body');
+      if (body) {
+        // Only rotate when actively dispatched or returning along a heading
+        const rot = (v && (v.status === 'Dispatched' || v.status === 'Returning')) ? angle : 0;
+        body.setAttribute('transform', `rotate(${rot.toFixed(1)})`);
+      }
+      const halo = g.querySelector('.veh-halo');
+      if (halo) halo.setAttribute('opacity', isSelected ? '1' : '0');
+    }
+
+    function stepVehicleAnimation(now) {
+      const DURATION = 280;
+      let anyActive = false;
+      let hlVehicleId = null;
+      if (selection) {
+        if (selection.type === 'vehicle') hlVehicleId = selection.id;
+        else if (selection.type === 'incident') {
+          const c = s.calls.find(x => x.id === selection.id);
+          if (c && c.vehicle !== undefined && c.vehicle !== null) hlVehicleId = c.vehicle;
+        }
+      }
+
+      for (const v of s.vehicles) {
+        const cur = vehicleAnim[v.id];
+        if (!cur) continue;
+        const elapsed = now - cur.startTime;
+        const t = Math.min(1, elapsed / DURATION);
+        const ease = 1 - Math.pow(1 - t, 3);
+        cur.x = cur.startX + (cur.targetX - cur.startX) * ease;
+        cur.y = cur.startY + (cur.targetY - cur.startY) * ease;
+        cur.angle = cur.targetAngle;
+        applyVehicleTransform(v.id, cur.x, cur.y, cur.angle, hlVehicleId === v.id, v);
+        if (t < 1) anyActive = true;
+      }
+
+      if (anyActive) {
+        animFrameId = requestAnimationFrame(stepVehicleAnimation);
+      } else {
+        animFrameId = null;
+      }
+    }
+
+    /* ==========================================================================
+       Incident Queue Rendering
+       ========================================================================== */
+    function setIncidentFilter(filter, btn) {
+      incidentFilter = filter;
+      document.querySelectorAll('[data-inc-filter]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderCalls();
+    }
+
+    function renderCalls() {
+      const container = document.getElementById('calls');
+      const countEl = document.getElementById('queue-count');
+      if (!s) return;
+
+      countEl.textContent = `${s.calls.length} call${s.calls.length === 1 ? '' : 's'}`;
+      const query = document.getElementById('search').value.trim().toLowerCase();
+
+      const filtered = [...s.calls].reverse().filter(c => {
+        if (incidentFilter === 'active' && c.status === 'Resolved') return false;
+        if (incidentFilter !== 'all' && incidentFilter !== 'active' && c.status !== incidentFilter) return false;
+        if (!query) return true;
+        const haystack = `#${c.id} ${TYPES[c.kind]} ${LEVELS[c.severity - 1]} j${c.node} ${c.status} ${c.description || ''} ${c.vehicle !== undefined ? 'u' + (c.vehicle + 1) : ''}`.toLowerCase();
+        return haystack.includes(query);
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = `<div class="empty-state">${s.calls.length ? 'No incidents match the current filter.' : 'No incidents logged. Load demo or create a call above.'}</div>`;
+        return;
+      }
+
+      container.replaceChildren();
+      for (const c of filtered) {
+        const isSel = selection && selection.type === 'incident' && selection.id === c.id;
+        const statusCls = 'badge-status-' + c.status.replace(/\s+/g, '');
+        const waitMin = c.status === 'Waiting'
+          ? (s.clock - c.created)
+          : (c.assigned !== undefined ? (c.assigned - c.created) : 0);
+        const unitLabel = c.vehicle !== undefined && c.vehicle !== null ? `U${c.vehicle + 1}` : 'Unassigned';
+
+        const card = document.createElement('div');
+        card.className = `ticket sev-${c.severity}${c.status === 'Resolved' ? ' resolved' : ''}${isSel ? ' selected' : ''}`;
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.setAttribute('aria-label', `Incident #${c.id}, ${TYPES[c.kind]}, ${LEVELS[c.severity - 1]}, Junction ${c.node}, ${c.status}`);
+
+        card.addEventListener('click', () => selectOnMap('incident', c.id));
+        card.addEventListener('keydown', e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            selectOnMap('incident', c.id);
+          }
+        });
+
+        const top = document.createElement('div');
+        top.className = 'ticket-top';
+        top.innerHTML = `
+          <div class="ticket-id-group">
+            <span class="ticket-id">#${c.id}</span>
+            <span class="badge ${KIND_BADGE_CLASSES[c.kind]}">${createServiceIconSVG(c.kind, 11)}${TYPES[c.kind]}</span>
+            <span class="badge badge-sev-${c.severity}">${LEVELS[c.severity - 1]}</span>
+          </div>
+          <span class="badge ${statusCls}">${esc(c.status)}</span>
+        `;
+        card.appendChild(top);
+
+        const meta = document.createElement('div');
+        meta.className = 'ticket-meta';
+        const leftMeta = document.createElement('span');
+        leftMeta.className = 'mono';
+        leftMeta.innerHTML = `J${c.node} &middot; ${c.status === 'Waiting' ? `Wait ${waitMin}m` : `Queued ${waitMin}m`} &middot; ${unitLabel}`;
+        meta.appendChild(leftMeta);
+
+        if (c.status === 'On scene') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn-primary btn-sm';
+          btn.textContent = 'Resolve';
+          btn.addEventListener('click', e => {
+            e.stopPropagation();
+            act('resolve', { id: c.id });
+          });
+          meta.appendChild(btn);
+        }
+        card.appendChild(meta);
+
+        if (c.description) {
+          const desc = document.createElement('div');
+          desc.className = 'ticket-desc';
+          desc.textContent = c.description;
+          desc.title = c.description;
+          card.appendChild(desc);
+        }
+
+        container.appendChild(card);
+      }
+    }
+
+    /* ==========================================================================
+       Fleet View
+       ========================================================================== */
+    function renderFleet() {
+      if (!s) return;
+      const summary = document.getElementById('fleet-summary');
+      const tbody = document.getElementById('fleet-tbody');
+
+      const counts = {
+        Available: s.vehicles.filter(v => v.status === 'Available').length,
+        Dispatched: s.vehicles.filter(v => v.status === 'Dispatched').length,
+        'On scene': s.vehicles.filter(v => v.status === 'On scene').length,
+        Returning: s.vehicles.filter(v => v.status === 'Returning').length
+      };
+
+      summary.innerHTML = `
+        <div class="stat-card">
+          <span class="stat-card-label">Total Fleet</span>
+          <span class="stat-card-value">${s.vehicles.length}</span>
+          <span class="stat-card-sub">3 Ambulances · 3 Fire · 3 Police</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Available</span>
+          <span class="stat-card-value" style="color:var(--accent-text);">${counts.Available}</span>
+          <span class="stat-card-sub">Stationed &amp; dispatch-ready</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Dispatched / On Scene</span>
+          <span class="stat-card-value" style="color:var(--warning-text);">${counts.Dispatched + counts['On scene']}</span>
+          <span class="stat-card-sub">${counts.Dispatched} en route · ${counts['On scene']} on scene</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Returning to Base</span>
+          <span class="stat-card-value" style="color:var(--police);">${counts.Returning}</span>
+          <span class="stat-card-sub">Routing back to home junction</span>
+        </div>
+      `;
+
+      const fKind = document.getElementById('fleet-filter-kind').value;
+      const fStatus = document.getElementById('fleet-filter-status').value;
+
+      const list = s.vehicles.filter(v => {
+        if (fKind !== 'all' && String(v.kind) !== fKind) return false;
+        if (fStatus !== 'all' && v.status !== fStatus) return false;
+        return true;
+      });
+
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No vehicles match the selected filters.</td></tr>';
+        return;
+      }
+
+      tbody.replaceChildren();
+      for (const v of list) {
+        const eta = computeVehicleEta(v);
+        const statusCls = 'badge-status-' + v.status.replace(/\s+/g, '');
+        const locStr = v.left > 0 && v.path && v.path.length >= 2
+          ? `J${v.path[0]} → J${v.path[1]} (${v.left}m left)`
+          : `J${v.node}`;
+
+        let destStr = '—';
+        if (v.status === 'Returning') {
+          destStr = `Base J${v.home}`;
+        } else if (v.call && s.calls[v.call - 1]) {
+          const c = s.calls[v.call - 1];
+          destStr = `#${c.id} @ J${c.node} (${LEVELS[c.severity - 1]})`;
+        }
+
+        const routeStr = v.path && v.path.length > 1
+          ? v.path.map(n => `J${n}`).join(' → ')
+          : '—';
+
+        const tr = document.createElement('tr');
+        tr.className = 'clickable-row' + (selection && selection.type === 'vehicle' && selection.id === v.id ? ' selected-row' : '');
+        tr.addEventListener('click', () => {
+          selectOnMap('vehicle', v.id);
+          switchView('operations');
+        });
+
+        tr.innerHTML = `
+          <td>
+            <div class="unit-cell">
+              ${createVehicleBadgeSVG(v.kind)}
+              <div>
+                <div class="mono" style="font-weight:600;">U${v.id + 1}</div>
+                <div style="font-size:11px; color:var(--text-secondary);">${UNIT_KINDS[v.kind]}</div>
+              </div>
+            </div>
+          </td>
+          <td><span class="badge ${statusCls}">${esc(v.status)}</span></td>
+          <td class="mono">J${v.home}</td>
+          <td class="mono">${locStr}</td>
+          <td>${esc(destStr)}</td>
+          <td class="mono" style="font-size:11.5px; color:var(--text-secondary);">${esc(routeStr)}</td>
+          <td class="mono" style="color:${eta.blocked ? 'var(--critical)' : 'var(--text-primary)'};">${esc(eta.text)}</td>
+          <td><button type="button" class="btn-sm">Locate</button></td>
+        `;
+        tr.querySelector('button').addEventListener('click', e => {
+          e.stopPropagation();
+          selectOnMap('vehicle', v.id);
+          switchView('operations');
+        });
+        tbody.appendChild(tr);
+      }
+    }
+
+    /* ==========================================================================
+       Analytics View (Policy Comparison & DSA Inspector)
+       ========================================================================== */
+    async function runCompare() {
+      const btn = document.getElementById('compare');
+      const statusEl = document.getElementById('compare-status');
+      btn.disabled = true;
+      statusEl.textContent = 'Running 4 scenarios...';
+      try {
+        const res = await fetch('/compare');
+        if (!res.ok) throw new Error('Comparison request failed');
+        compareResults = await res.json();
+        statusEl.textContent = 'Completed (dispatch.exe)';
+        renderComparisonResults();
+      } catch (err) {
+        statusEl.textContent = 'Error';
+        document.getElementById('compare-chart').innerHTML = `<div class="empty-state" style="color:var(--critical);">${esc(err.message)}</div>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderComparisonResults() {
+      if (!compareResults || !compareResults.length) return;
+
+      const kpiWrap = document.getElementById('analytics-kpis');
+      const fifoTime = compareResults.find(r => r.policy === 'FIFO' && r.allocation === 'Time');
+      const sevTime = compareResults.find(r => r.policy === 'Severity' && r.allocation === 'Time');
+      const bestMean = [...compareResults].sort((a, b) => a.mean_response - b.mean_response)[0];
+      const bestCrit = [...compareResults].sort((a, b) => a.critical_wait - b.critical_wait)[0];
+
+      const critDiff = (fifoTime && sevTime) ? (fifoTime.critical_wait - sevTime.critical_wait).toFixed(1) : null;
+      const meanDiff = (fifoTime && sevTime) ? (fifoTime.mean_response - sevTime.mean_response).toFixed(1) : null;
+
+      kpiWrap.innerHTML = `
+        <div class="stat-card">
+          <span class="stat-card-label">Lowest Critical Wait</span>
+          <span class="stat-card-value" style="color:var(--accent-text);">${bestCrit.critical_wait} min</span>
+          <span class="stat-card-sub">${bestCrit.policy} / ${bestCrit.allocation}</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-card-label">Lowest Mean Arrival</span>
+          <span class="stat-card-value" style="color:var(--accent-text);">${bestMean.mean_response} min</span>
+          <span class="stat-card-sub">${bestMean.policy} / ${bestMean.allocation}</span>
+        </div>
+        ${critDiff !== null ? `
+        <div class="stat-card">
+          <span class="stat-card-label">Critical Wait Reduction (Time)</span>
+          <span class="stat-card-value" style="color:var(--accent-text);">-${critDiff} min</span>
+          <span class="stat-card-sub">Severity (${sevTime.critical_wait}m) vs FIFO (${fifoTime.critical_wait}m)</span>
+        </div>` : ''}
+        ${meanDiff !== null ? `
+        <div class="stat-card">
+          <span class="stat-card-label">Mean Arrival Delta (Time)</span>
+          <span class="stat-card-value">${Number(meanDiff) >= 0 ? '-' + meanDiff : '+' + Math.abs(meanDiff)} min</span>
+          <span class="stat-card-sub">Severity (${sevTime.mean_response}m) vs FIFO (${fifoTime.mean_response}m)</span>
+        </div>` : ''}
+      `;
+
+      // Professional SVG Grouped Bar Chart
+      const maxVal = Math.max(10, ...compareResults.flatMap(r => [r.critical_wait, r.mean_response]));
+      const yMax = Math.ceil(maxVal / 5) * 5 + 5;
+      const W = 620, H = 250;
+      const pad = { top: 26, right: 20, bottom: 48, left: 42 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      let gridSvg = '';
+      for (let t = 0; t <= 4; t++) {
+        const val = (yMax * t) / 4;
+        const y = pad.top + plotH - (val / yMax) * plotH;
+        gridSvg += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--chart-grid)" stroke-width="1"/>`;
+        gridSvg += `<text x="${pad.left - 8}" y="${y + 3.5}" text-anchor="end" fill="var(--text-muted)" font-size="10" font-family="IBM Plex Mono, monospace">${val.toFixed(0)}</text>`;
+      }
+
+      const groupW = plotW / compareResults.length;
+      const barW = 28;
+      let barsSvg = '';
+      compareResults.forEach((r, idx) => {
+        const gx = pad.left + idx * groupW + groupW / 2;
+        const hCrit = (r.critical_wait / yMax) * plotH;
+        const hMean = (r.mean_response / yMax) * plotH;
+        const yCrit = pad.top + plotH - hCrit;
+        const yMean = pad.top + plotH - hMean;
+
+        barsSvg += `
+          <rect x="${gx - barW - 3}" y="${yCrit}" width="${barW}" height="${Math.max(2, hCrit)}" rx="3" fill="var(--critical)"/>
+          <text x="${gx - barW / 2 - 3}" y="${yCrit - 5}" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-family="IBM Plex Mono, monospace">${r.critical_wait}</text>
+
+          <rect x="${gx + 3}" y="${yMean}" width="${barW}" height="${Math.max(2, hMean)}" rx="3" fill="var(--accent)"/>
+          <text x="${gx + barW / 2 + 3}" y="${yMean - 5}" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-family="IBM Plex Mono, monospace">${r.mean_response}</text>
+
+          <text x="${gx}" y="${H - 22}" text-anchor="middle" fill="var(--text-primary)" font-size="11" font-weight="600">${esc(r.policy)}</text>
+          <text x="${gx}" y="${H - 8}" text-anchor="middle" fill="var(--text-secondary)" font-size="10">${esc(r.allocation)}</text>
+        `;
+      });
+
+      document.getElementById('compare-chart').innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;" role="img" aria-label="Grouped bar chart of policy comparison results">
+          <g transform="translate(${pad.left}, 8)" font-size="10.5" fill="var(--text-secondary)">
+            <rect x="0" y="0" width="10" height="10" rx="2" fill="var(--critical)"/>
+            <text x="15" y="9">Critical Wait (min)</text>
+            <rect x="145" y="0" width="10" height="10" rx="2" fill="var(--accent)"/>
+            <text x="160" y="9">Mean Arrival (min)</text>
+          </g>
+          ${gridSvg}
+          <line x1="${pad.left}" y1="${pad.top + plotH}" x2="${W - pad.right}" y2="${pad.top + plotH}" stroke="var(--chart-axis)" stroke-width="1"/>
+          ${barsSvg}
+        </svg>
+      `;
+
+      // Table
+      document.getElementById('compare-table-wrap').style.display = 'block';
+      document.getElementById('compare-tbody').innerHTML = compareResults.map(r => `
+        <tr>
+          <td><strong>${esc(r.policy)}</strong></td>
+          <td>${esc(r.allocation)}</td>
+          <td class="mono">${r.critical_wait} min</td>
+          <td class="mono">${r.mean_response} min</td>
+        </tr>
+      `).join('');
+    }
+
+    function toggleDsaPanel() {
+      dsaVisible = !dsaVisible;
+      document.getElementById('dsa-body').style.display = dsaVisible ? '' : 'none';
+      document.getElementById('btn-toggle-dsa').textContent = dsaVisible ? 'Hide DSA panel' : 'Show DSA panel';
+    }
+
+    function renderDSA() {
+      if (!s) return;
+      const heap = s.heap || [];
+      document.getElementById('dsa-heap-summary').textContent = `size = ${heap.length}`;
+
+      // Array tape
+      const tape = document.getElementById('dsa-heap-array');
+      if (!heap.length) {
+        tape.innerHTML = '<span class="panel-sub">Empty heap (no waiting calls)</span>';
+      } else {
+        tape.innerHTML = heap.map((id, idx) => {
+          const c = s.calls.find(x => x.id === id);
+          const sev = c ? LEVELS[c.severity - 1] : '?';
+          return `<span class="heap-slot${idx === 0 ? ' root' : ''}">[${idx + 1}] #${id} (${sev})</span>`;
+        }).join('');
+      }
+
+      // Binary Tree SVG
+      const treeWrap = document.getElementById('dsa-heap-tree');
+      if (!heap.length) {
+        treeWrap.innerHTML = '<div class="empty-state">No waiting calls in the C priority heap. Load demo or create calls to inspect the heap structure.</div>';
+      } else {
+        const shown = heap.slice(0, 15);
+        const depth = Math.floor(Math.log2(shown.length)) + 1;
+        const W = 460;
+        const levelH = 54;
+        const H = Math.max(140, depth * levelH + 34);
+        const coords = [];
+        for (let i = 0; i < shown.length; i++) {
+          const lvl = Math.floor(Math.log2(i + 1));
+          const posInLvl = (i + 1) - (1 << lvl);
+          const slots = 1 << lvl;
+          const x = ((posInLvl + 0.5) / slots) * (W - 32) + 16;
+          const y = 26 + lvl * levelH;
+          coords.push({ x, y });
+        }
+
+        let edgesSvg = '';
+        for (let i = 1; i < shown.length; i++) {
+          const p = Math.floor((i - 1) / 2);
+          edgesSvg += `<line x1="${coords[p].x}" y1="${coords[p].y}" x2="${coords[i].x}" y2="${coords[i].y}" stroke="var(--tree-edge)" stroke-width="1.5"/>`;
+        }
+
+        let nodesSvg = '';
+        for (let i = 0; i < shown.length; i++) {
+          const id = shown[i];
+          const c = s.calls.find(x => x.id === id);
+          const col = c ? SEV_COLORS[c.severity] : 'var(--text-secondary)';
+          const { x, y } = coords[i];
+          nodesSvg += `
+            <g>
+              <circle cx="${x}" cy="${y}" r="17" fill="${i === 0 ? 'var(--tree-root-fill)' : 'var(--tree-node-fill)'}" stroke="${col}" stroke-width="${i === 0 ? 2 : 1.4}"/>
+              <text x="${x}" y="${y + 1}" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="600" font-family="IBM Plex Mono, monospace">#${id}</text>
+              <text x="${x}" y="${y + 11}" text-anchor="middle" fill="${col}" font-size="8.5" font-family="IBM Plex Mono, monospace">S${c ? c.severity : '?'}</text>
+            </g>
+          `;
+        }
+
+        treeWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%; height:auto; display:block;" role="img" aria-label="Binary max-heap tree diagram">${edgesSvg}${nodesSvg}</svg>`;
+      }
+
+      // Active Routes & Graph summary
+      const openRoads = s.roads.filter(r => r.mode === 1).length;
+      const congRoads = s.roads.filter(r => r.mode === 3).length;
+      const closedRoads = s.roads.filter(r => r.mode === 0).length;
+      document.getElementById('dsa-graph-summary').textContent = `${openRoads} open · ${congRoads} ×3 · ${closedRoads} closed`;
+
+      const routesEl = document.getElementById('dsa-routes-list');
+      const moving = s.vehicles.filter(v => v.path && v.path.length > 1);
+      if (!moving.length) {
+        routesEl.innerHTML = '<div class="empty-state">No active Dijkstra routes. Dispatch a unit to inspect its selected shortest path.</div>';
+      } else {
+        routesEl.innerHTML = moving.map(v => {
+          const eta = computeVehicleEta(v);
+          let totalKm = 0;
+          for (let i = 0; i < v.path.length - 1; i++) {
+            const r = findRoad(v.path[i], v.path[i + 1]);
+            if (r) totalKm += r.km;
+          }
+          return `
+            <div class="explain-item">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                <strong class="mono" style="font-size:12px; color:${KIND_TEXT_COLORS[v.kind]};">U${v.id + 1} (${UNIT_KINDS[v.kind]}) &middot; ${esc(v.status)}</strong>
+                <span class="mono" style="font-size:11px; color:var(--text-secondary);">ETA ${esc(eta.text)} &middot; ${totalKm} km</span>
+              </div>
+              <div class="mono" style="font-size:11.5px; color:var(--text-primary);">${v.path.map(n => 'J' + n).join(' → ')}</div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    /* ==========================================================================
+       Activity View
+       ========================================================================== */
+    function renderActivity() {
+      if (!s) return;
+      const filterVal = document.getElementById('activity-filter').value;
+      const logEl = document.getElementById('log');
+
+      const entries = [...s.history].reverse().filter(entry => {
+        if (filterVal === 'all') return true;
+        return entry.endsWith('· ' + filterVal);
+      });
+
+      if (!entries.length) {
+        logEl.innerHTML = '<div class="empty-state">No simulation events recorded yet.</div>';
+      } else {
+        logEl.innerHTML = entries.map(entry => {
+          const [timePart, actionPart] = entry.split(' · ');
+          return `
+            <div class="timeline-row">
+              <span class="mono" style="color:var(--text-secondary);">${esc(timePart)}</span>
+              <span class="badge">${esc(actionPart || entry)}</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('audit-count').textContent = `${s.calls.length} incident${s.calls.length === 1 ? '' : 's'}`;
+      const auditTbody = document.getElementById('audit-tbody');
+      if (!s.calls.length) {
+        auditTbody.innerHTML = '<tr><td colspan="11" class="empty-state">No incidents in current session.</td></tr>';
+      } else {
+        auditTbody.innerHTML = [...s.calls].reverse().map(c => {
+          const wait = c.assigned !== undefined ? `${c.assigned - c.created}m` : (c.status === 'Waiting' ? `${s.clock - c.created}m*` : '—');
+          const resp = c.arrived !== undefined ? `${c.arrived - c.created}m` : '—';
+          const statusCls = 'badge-status-' + c.status.replace(/\s+/g, '');
+          return `
+            <tr>
+              <td class="mono">#${c.id}</td>
+              <td><span class="badge ${KIND_BADGE_CLASSES[c.kind]}">${TYPES[c.kind]}</span></td>
+              <td><span class="badge badge-sev-${c.severity}">${LEVELS[c.severity - 1]}</span></td>
+              <td class="mono">J${c.node}</td>
+              <td class="mono">${c.created}m</td>
+              <td class="mono">${c.assigned !== undefined ? c.assigned + 'm' : '—'}</td>
+              <td class="mono">${wait}</td>
+              <td class="mono">${c.arrived !== undefined ? c.arrived + 'm' : '—'}</td>
+              <td class="mono">${resp}</td>
+              <td class="mono">${c.vehicle !== undefined && c.vehicle !== null ? 'U' + (c.vehicle + 1) : '—'}</td>
+              <td><span class="badge ${statusCls}">${esc(c.status)}</span></td>
+            </tr>
+          `;
+        }).join('');
+      }
+    }
+
+    /* ==========================================================================
+       Boot
+       ========================================================================== */
+    initControls();
+    fetch('/api')
+      .then(r => {
+        if (!r.ok) throw new Error('Failed to connect to /api');
+        return r.json();
+      })
+      .then(data => {
+        s = data;
+        render();
+      })
+      .catch(err => {
+        errorBanner = err.message;
+        renderStatusBar();
+      });
+  </script>
+</body>
+</html>
